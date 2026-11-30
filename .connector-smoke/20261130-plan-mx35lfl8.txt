@@ -1,0 +1,6 @@
+Connector transport smoke test only.
+Repository: night-outlook/hybridclr_unity
+Base branch: codex/assembly-shadow-r01b-h1
+Base commit: 948c0e3b4f8891481301770115e8ba4945eea6de
+Disposable branch: codex/assembly-shadow-smoke-20261130-plan-mx35lfl8
+No product acceptance or execution authorization.
