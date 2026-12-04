@@ -1,0 +1,7 @@
+Unity-Solutions Primary I4-R01 Connector transport smoke.
+Operational transport evidence only.
+Repository: night-outlook/hybridclr_unity
+Base branch: codex/assembly-shadow-r01b-h1
+Base commit: 948c0e3b4f8891481301770115e8ba4945eea6de
+Disposable branch: codex/connector-smoke-20261204-primary-i4-r01-d3f2bb93487e
+No implementation change or Local execution authorization.
