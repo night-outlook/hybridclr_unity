@@ -1,0 +1,9 @@
+{
+  "kind": "ConnectorWriteSmoke",
+  "date": "2026-12-03",
+  "repository": "night-outlook/hybridclr_unity",
+  "baseBranch": "codex/assembly-shadow-r01b-h1",
+  "baseCommit": "948c0e3b4f8891481301770115e8ba4945eea6de",
+  "smokeBranch": "codex/connector-smoke-20261203-primary-d3f2bb93487e",
+  "purpose": "Disposable Connector transport check; no product or Local execution evidence."
+}
