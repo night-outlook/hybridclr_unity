@@ -35,11 +35,13 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowHash.Require(request != null && request.policy != null && !string.IsNullOrWhiteSpace(request.patchId), "InvalidPatchRequest", "Patch ID and policy are required.");
             var baseline = ShadowArtifactWriter.ReadVerifiedManifest<ShadowBaselineManifest>(request.baselineManifestPath);
             ShadowHash.Require(baseline.schemaVersion == 1 && baseline.semanticHashSchema == 1, "ManifestSchema", request.baselineManifestPath);
-            ShadowSourcePins.RequireCompatible(baseline.sourcePins, request.sourcePins);
+            if (analysisOnly) ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, request.sourcePins);
+            else ShadowSourcePins.RequireCompatible(baseline.sourcePins, request.sourcePins);
             ShadowHash.Require(baseline.target == request.target.ToString() && baseline.architecture == request.architecture && baseline.unityVersion == Application.unityVersion,
                 "PatchTargetMismatch", "Exact Unity, target and architecture must match the baseline.");
             var receipt = AssemblySnapshot.ReadAndVerify(request.currentCompileSnapshot, false);
-            ShadowSourcePins.RequireCompatible(baseline.sourcePins, receipt.sourcePins);
+            if (analysisOnly) ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, receipt.sourcePins);
+            else ShadowSourcePins.RequireCompatible(baseline.sourcePins, receipt.sourcePins);
             ShadowHash.Require(receipt.target == baseline.target && receipt.architecture == baseline.architecture && receipt.unityVersion == baseline.unityVersion, "CompileTargetMismatch", request.currentCompileSnapshot);
             string baselineRoot = Path.GetDirectoryName(request.baselineManifestPath);
             var frozenResources = ShadowResourceBaseline.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.resourceBaselinePath), request.target, request.architecture);
