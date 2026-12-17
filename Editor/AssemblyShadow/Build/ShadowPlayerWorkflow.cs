@@ -58,6 +58,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             Directory.CreateDirectory(root);
             string snapshot = Path.GetFullPath(Path.Combine(root, "PlayerInputs"));
             string[] defines = ShadowReflectionBindingEvidence.CompilationDefines(new string[0]);
+            string sourceHash = null;
             try
             {
                 PlayerSettings.SetAdditionalIl2CppArgs(flag);
@@ -75,6 +76,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 using (enabled ? ShadowWorkflowGeneration.Install(inventory, bridge) : null)
                 {
                     string generated = GenerationHash();
+                    sourceHash = ShadowWorkflowInputs.Sources();
                     ShadowPlayerInputCapture.Begin(snapshot, id, target, settings.architecture, pins,
                         policy.assemblies.Where(a => a.isShadowCapable).Select(a => a.name).ToArray(), defines);
                     try
@@ -88,7 +90,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                         ShadowPlayerInputCapture.CompleteSuccessfulBuild(report);
                     }
                     finally { ShadowPlayerInputCapture.End(); }
-                    ShadowHash.Require(generated == GenerationHash() && installation == PinnedSourceInstaller.VerifyWorkflowInstallation() &&
+                    ShadowHash.Require(generated == GenerationHash() && sourceHash == ShadowWorkflowInputs.Sources() && installation == PinnedSourceInstaller.VerifyWorkflowInstallation() &&
                         PlayerSettings.GetAdditionalIl2CppArgs() == flag, "WorkflowGenerationChanged", root);
                     File.WriteAllText(Path.Combine(root, "generation.sha256"), generated);
                     if (enabled) ShadowWorkflowGeneration.RequireLinked(bridge, AssemblySnapshot.ReadAndVerify(snapshot, true));
@@ -108,11 +110,13 @@ namespace HybridCLR.Editor.AssemblyShadow
                 string inventory = Path.Combine(directory, "Inventory");
                 GenerationIO.CopyTree(Path.Combine(root, "Inventory"), inventory);
                 var installed = ShadowWorkflowGeneration.Read(inventory, target, settings.architecture);
-                ShadowWorkflowGeneration.RequireLinked(installed, player);
+                ShadowArtifactWriter.CopyVerified(player.nativeLibraryPath, directory, "Native/GameAssembly.dylib", player.nativeLibrarySha256);
+                ShadowWorkflowGeneration.RequireLinked(installed, player, Path.Combine(directory, "Native/GameAssembly.dylib"));
+                File.WriteAllText(Path.Combine(directory, "workflow-source.sha256"), sourceHash);
                 string path = Path.Combine(directory, "baseline-manifest.json");
                 var baseline = JsonUtility.FromJson<ShadowBaselineManifest>(File.ReadAllText(path));
                 var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, ShadowHash.File(path),
-                    player.snapshotHash, player.nativeLibrarySha256);
+                    player.snapshotHash, ShadowHash.Text(player.nativeLibrarySha256 + sourceHash));
                 ShadowArtifactWriter.Json(directory, "workflow-identity.json", identity);
             });
             session.playerInputSnapshot = snapshot;

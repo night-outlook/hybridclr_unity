@@ -39,6 +39,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             public string disposition = "NotDeployable";
             public bool development;
             public string baselineSha256, snapshotHash, patchSha256, compilerModeSha256, workflowIdentitySha256, inputTreeSha256;
+            public string demandOutputHash, genericDemandHash;
         }
 
         // A fresh working directory prevents reuse of session-selected compile output.
@@ -71,10 +72,11 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
             var player = AssemblySnapshot.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.playerInputSnapshot), true);
             var installed = ShadowWorkflowGeneration.Read(Path.Combine(baselineRoot, "Inventory"), target, architecture);
-            ShadowWorkflowGeneration.RequireLinked(installed, player);
+            ShadowWorkflowGeneration.RequireLinked(installed, player, Path.Combine(baselineRoot, "Native/GameAssembly.dylib"));
             ShadowWorkflowFacade.Verify(Path.Combine(baselineRoot, baseline.playerInputSnapshot), player);
             var expected = ShadowWorkflowIdentity.FromVerified(baseline, baseline.sourcePins, player, installed,
-                baselineHash, player.snapshotHash, player.nativeLibrarySha256);
+                baselineHash, player.snapshotHash, ShadowHash.Text(player.nativeLibrarySha256 +
+                    File.ReadAllText(Path.Combine(baselineRoot, "workflow-source.sha256"))));
             ShadowHash.Require(File.ReadAllText(Path.Combine(baselineRoot, "workflow-identity.json")) ==
                 JsonUtility.ToJson(expected, true), "WorkflowIdentity", baselineRoot);
             string staging = ShadowArtifactWriter.Begin(destination);
@@ -99,8 +101,18 @@ namespace HybridCLR.Editor.AssemblyShadow
                     ShadowHash.File(ShadowHash.SafeChild(output, entry.dll)) == source.sha256, "WorkflowClosure", entry.name);
             }
             ShadowCompilerModeEvidence.ReadAndVerify(snapshot, development);
+            string demandRoot = Path.Combine(staging, "Demand");
+            var demand = ShadowWorkflowGeneration.Generate(demandRoot, snapshot, policy,
+                patch.changedRoots, Path.Combine(baselineRoot, baseline.playerInputSnapshot,
+                    ShadowLinkedPlayerEvidence.DirectoryName, "Assemblies"), development);
+            var plan = ShadowGenerationPlan.ReadAndVerify(Path.Combine(demandRoot, "Plan"), target, architecture);
+            ShadowHash.Require(plan.LoadOrder.Select(AssemblyIdentityUtil.CanonicalName).SequenceEqual(
+                patch.loadOrder.Select(AssemblyIdentityUtil.CanonicalName)), "WorkflowDemandOrder", patchId);
+            ShadowGenerationOutput.RequireCoverage(installed, demand);
+            var generic = ShadowWorkflowGeneration.Generic(demandRoot, target, architecture);
             var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, baselineHash,
-                captured.snapshotHash, ShadowHash.File(Path.Combine(output, "patch-analysis.json")));
+                captured.snapshotHash, ShadowHash.Text(ShadowHash.File(Path.Combine(output, "patch-analysis.json")) +
+                    ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)) + inputs + demand.OutputHash + generic.OutputHash));
             ShadowWorkflowIdentity.Transition(expected, identity);
             ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
             ShadowArtifactWriter.Json(staging, "workflow-identity.json", identity);
@@ -109,6 +121,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowWorkflowInputs.Tree(staging);
             ShadowArtifactWriter.Json(staging, "analysis.json", new Analysis {
                 development = development, inputTreeSha256 = inputs,
+                demandOutputHash = demand.OutputHash, genericDemandHash = generic.OutputHash,
                 compilerModeSha256 = ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)),
                 workflowIdentitySha256 = ShadowHash.File(Path.Combine(staging, "workflow-identity.json")),
                 baselineSha256 = baselineHash, snapshotHash = captured.snapshotHash,

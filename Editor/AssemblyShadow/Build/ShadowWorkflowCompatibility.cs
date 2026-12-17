@@ -10,8 +10,9 @@ namespace HybridCLR.Editor.AssemblyShadow
     internal static class ShadowWorkflowCompatibility
     {
         const string Provider = "Editor/AssemblyShadow/Settings/AssemblyShadowSettingsProvider.cs";
-        const string Old = "Draw(\"patchOutputRoot\", \"Patch output root\");";
-        const string New = "Draw(\"patchOutputRoot\", \"Patch analysis output root (not deployable)\");";
+        // Exact Git blob IDs, including encoding and final line endings.
+        const string Old = "d407ab551681870b99cab72b8cd4d6e33a997aa7";
+        const string New = "0ccb0be0ba9e19f6dbf59f776fbc30b434e61f64";
 
         internal static void RequireSources(ShadowSourcePins baseline, ShadowSourcePins current)
         {
@@ -32,20 +33,20 @@ namespace HybridCLR.Editor.AssemblyShadow
                 "WorkflowTransition", "Target, native or source identity changed.");
             ShadowHash.Require(Git("rev-parse", "HEAD") == after &&
                 Git("status", "--porcelain=v1", "--untracked-files=all") == "" &&
-                Git("diff", "--no-renames", "--no-ext-diff", "--name-only", before, after, "--") == Provider &&
-                Git("ls-tree", before, "--", Provider).StartsWith("100644 blob ", StringComparison.Ordinal) &&
-                Git("ls-tree", after, "--", Provider).StartsWith("100644 blob ", StringComparison.Ordinal),
-                "WorkflowTransition", "Not an isolated provider label change.");
-            string previous = Git("show", before + ":" + Provider);
-            string next = Git("show", after + ":" + Provider);
-            ShadowHash.Require(previous.IndexOf(Old, StringComparison.Ordinal) >= 0 &&
-                previous.IndexOf(Old, StringComparison.Ordinal) == previous.LastIndexOf(Old, StringComparison.Ordinal) &&
-                previous.Replace(Old, New) == next, "WorkflowTransition", "Provider contents differ from the approved change.");
+                Git("diff-tree", "-r", "--no-renames", "--no-ext-diff", "--no-commit-id", "--name-only",
+                    "--ignore-submodules=none", before, after, "--") == Provider &&
+                Git("ls-tree", before, "--", Provider) == "100644 blob " + Old + "\t" + Provider &&
+                Git("ls-tree", after, "--", Provider) == "100644 blob " + New + "\t" + Provider &&
+                Git("hash-object", "--no-filters", "--", Provider) == New,
+                "WorkflowTransition", "Expected the exact approved settings label correction.");
         }
 
         static string Git(params string[] arguments)
         {
-            var result = BashUtil.RunCommand2(SettingsUtil.PackageRootPath, "git", arguments, false);
+            var args = new string[arguments.Length + 1];
+            args[0] = "--no-replace-objects";
+            Array.Copy(arguments, 0, args, 1, arguments.Length);
+            var result = BashUtil.RunCommand2(SettingsUtil.PackageRootPath, "git", args, false);
             if (result.ExitCode != 0) throw new InvalidDataException("Cannot prove the Editor transition.");
             return result.StdOut.TrimEnd('\r', '\n');
         }

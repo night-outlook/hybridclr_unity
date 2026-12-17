@@ -26,6 +26,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 .Select(AssemblyIdentityUtil.CanonicalName).Intersect(plan.SelectedNames.Select(AssemblyIdentityUtil.CanonicalName))
                 .OrderBy(x => x, StringComparer.Ordinal).ToArray();
             var aot = ShadowGenerationAotInputs.Capture(Path.Combine(root, "Aot"), plan, stripped, collisions);
+            AOTReferenceGeneratorCommand.GenerateAOTGenericReference(plan, aot, Path.Combine(root, "GenericReferences.cs"));
             var output = MethodBridgeGeneratorCommand.GenerateMethodBridgeAndReversePInvokeWrapper(plan, aot,
                 Path.Combine(SettingsUtil.TemplatePathInPackage, Bridge + ".tpl"), Path.Combine(root, Bridge), development);
             ShadowHash.Require(output.Receipt.planHash == plan.PlanHash && plan.Receipt.snapshotHash == receipt.snapshotHash,
@@ -40,18 +41,34 @@ namespace HybridCLR.Editor.AssemblyShadow
             return ShadowGenerationOutput.ReadAndVerify(Path.Combine(root, Bridge + ".generation.json"), plan, aot);
         }
 
+        internal static ShadowGenerationOutput Generic(string root, BuildTarget target, string architecture)
+        {
+            var plan = ShadowGenerationPlan.ReadAndVerify(Path.Combine(root, "Plan"), target, architecture);
+            var aot = ShadowGenerationAotInputs.ReadAndVerify(Path.Combine(root, "Aot"), plan);
+            return ShadowGenerationOutput.ReadAndVerify(Path.Combine(root, "GenericReferences.cs.generation.json"), plan, aot);
+        }
+
         internal static string Marker(ShadowGenerationOutput output)
         {
             var facade = ShadowWorkflowFacade.ReadCurrent(EditorUserBuildSettings.activeBuildTarget);
-            return "AssemblyShadow.MethodBridge.1:" + output.OutputHash + ":" + output.OutputSha256 +
-                ":" + ShadowHash.Text(facade.profile + "|" + facade.sha256);
+            string root = Path.GetDirectoryName(output.ReceiptPath);
+            string generic = ShadowHash.File(Path.Combine(root, "GenericReferences.cs.generation.json"));
+            return "AssemblyShadow.MethodBridge.2:" + output.OutputHash + ":" + output.OutputSha256 +
+                ":" + ShadowHash.Text(facade.profile + "|" + facade.sha256 + "|" + generic);
         }
 
         internal static void RequireLinked(ShadowGenerationOutput output, AssemblySnapshotReceipt player)
         {
-            byte[] library = File.ReadAllBytes(player.nativeLibraryPath);
-            ShadowHash.Require(player.playerBuildSucceeded && player.nativeLibrarySha256 == ShadowHash.Bytes(library) &&
-                Encoding.ASCII.GetString(library).Contains(Marker(output)), "WorkflowBridgeLink", player.nativeLibraryPath);
+            RequireLinked(output, player, player.nativeLibraryPath);
+        }
+
+        internal static void RequireLinked(ShadowGenerationOutput output, AssemblySnapshotReceipt player, string native)
+        {
+            ShadowWorkflow.RejectLinks(native);
+            byte[] library = File.ReadAllBytes(native);
+            ShadowHash.Require(player.playerBuildSucceeded && player.nativeLibrarySha256 == ShadowHash.Bytes(library),
+                "WorkflowBridgeLink", native);
+            ShadowLinkedBridge.Verify(library, output);
         }
 
         internal static IDisposable Install(string root, ShadowGenerationOutput output)

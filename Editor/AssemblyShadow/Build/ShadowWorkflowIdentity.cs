@@ -36,6 +36,10 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowHash.Require(baseline.playerBuildGuid == player.buildGuid &&
                 baseline.nativeLibrarySha256 == player.nativeLibrarySha256 && baseline.playerInputSnapshotHash == player.snapshotHash &&
                 installed.Stage == "MethodBridge", "WorkflowPlayerIdentity", baseline.baselineBuildId);
+            ShadowSourcePins.RequireSameBuildSources(player.sourcePins, baseline.sourcePins);
+            ShadowHash.Require(player.sourcePins.schemaVersion == 1 && player.sourcePins.unityVersion == baseline.unityVersion &&
+                player.sourcePins.target == baseline.target && player.sourcePins.architecture == baseline.architecture,
+                "WorkflowPlayerPins", baseline.baselineBuildId);
             var api = player.assemblies.Single(a => AssemblyIdentityUtil.CanonicalName(a.name) == "hybridclr.runtime");
             return Create(baseline, pins, api.sha256, installed.OutputSha256, installed.OutputHash,
                 baseline.policyHash, manifestHash, snapshot, artifact);
