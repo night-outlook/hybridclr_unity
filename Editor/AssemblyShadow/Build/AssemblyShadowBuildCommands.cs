@@ -70,7 +70,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             var session = ShadowBuildSession.Load();
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             string patchId = Argument("-shadowPatchId", settings.patchId);
-            string output = Path.Combine(settings.patchOutputRoot, target.ToString(), patchId);
+            string output = ShadowWorkflow.Output(Path.Combine(settings.patchOutputRoot, target.ToString()), patchId);
             var result = ShadowPatchManifestBuilder.Build(new ShadowPatchBuildRequest
             {
                 baselineManifestPath = string.IsNullOrEmpty(settings.baselineManifestPath) ? session.baselineManifestPath : settings.baselineManifestPath,
@@ -80,6 +80,22 @@ namespace HybridCLR.Editor.AssemblyShadow
                 dllOnly = Argument("-shadowAllowResourceRebuild", "false") != "true", includePdb = settings.includePdbInDevelopmentPatch,
             });
             Debug.Log("[AssemblyShadow] Unsigned patch: " + output + ", closure=" + string.Join(", ", result.loadOrder));
+        }
+
+        [MenuItem("HybridCLR/Assembly Shadow/Compile and Analyze", false, 503)]
+        public static void CompileAndAnalyze()
+        {
+            var settings = RequireSettings();
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            string define = Argument("-shadowDefine", "");
+            string baseline = string.IsNullOrEmpty(settings.baselineManifestPath)
+                ? ShadowBuildSession.Load().baselineManifestPath : settings.baselineManifestPath;
+            string result = ShadowWorkflow.CompileAndAnalyze(Path.Combine(settings.patchOutputRoot, target.ToString()),
+                Argument("-shadowPatchId", settings.patchId), Argument("-shadowBaselineManifest", baseline),
+                settings.sourcePinFile, target, settings.architecture, AssemblyShadowSettingsUtil.CreatePolicyConfiguration(target),
+                string.IsNullOrWhiteSpace(define) ? new string[0] : new[] { define },
+                Argument("-shadowAllowResourceRebuild", "false") != "true", settings.includePdbInDevelopmentPatch);
+            Debug.Log("[AssemblyShadow] Analysis only (NotDeployable): " + result);
         }
 
         private static AssemblyShadowSettings RequireSettings()
