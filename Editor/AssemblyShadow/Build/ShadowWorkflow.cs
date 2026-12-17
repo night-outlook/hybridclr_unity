@@ -72,6 +72,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
             var player = AssemblySnapshot.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.playerInputSnapshot), true);
             var installed = ShadowWorkflowGeneration.Read(Path.Combine(baselineRoot, "Inventory"), target, architecture);
+            ShadowWorkflowGeneration.Generic(Path.Combine(baselineRoot, "Inventory"), target, architecture);
             ShadowWorkflowGeneration.RequireLinked(installed, player, Path.Combine(baselineRoot, "Native/GameAssembly.dylib"));
             ShadowWorkflowFacade.Verify(Path.Combine(baselineRoot, baseline.playerInputSnapshot), player);
             var expected = ShadowWorkflowIdentity.FromVerified(baseline, baseline.sourcePins, player, installed,
@@ -80,7 +81,23 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowHash.Require(File.ReadAllText(Path.Combine(baselineRoot, "workflow-identity.json")) ==
                 JsonUtility.ToJson(expected, true), "WorkflowIdentity", baselineRoot);
             string staging = ShadowArtifactWriter.Begin(destination);
-            string snapshot = AssemblySnapshot.CompileWithOptions(Path.Combine(staging, "Compile"), target, architecture, pins, policy, defines, development);
+            string snapshot;
+            if (dllOnly)
+                snapshot = AssemblySnapshot.CompileWithOptions(Path.Combine(staging, "Compile"), target, architecture,
+                    pins, policy, defines, development);
+            else
+            {
+                // The resource pipeline owns the sole compilation for a structural change.
+                var settings = AssemblyShadowSettings.Instance;
+                string root = ShadowResourceBaseline.Build(new ShadowResourceBuildRequest {
+                    outputDirectory = Path.Combine(staging, "ResourceTarget"), target = target, architecture = architecture,
+                    sourcePins = pins, policy = policy, extraScriptingDefines = defines, captureCompilerMode = true,
+                    developmentBuild = development, resources = JsonUtility.FromJson<ShadowResourceBuildMap>(
+                        File.ReadAllText(settings.resourceBuildMapPath))
+                });
+                var resources = ShadowResourceBaseline.ReadAndVerify(root, target, architecture);
+                snapshot = ShadowHash.SafeChild(root, resources.Receipt.compilerSnapshotPath);
+            }
             var captured = AssemblySnapshot.ReadAndVerify(snapshot, false);
             ShadowSourcePins.RequireSameBuildSources(captured.sourcePins, pins);
             string output = Path.Combine(staging, "Analysis");

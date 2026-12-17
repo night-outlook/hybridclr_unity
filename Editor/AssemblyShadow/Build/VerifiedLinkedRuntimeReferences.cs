@@ -22,13 +22,13 @@ namespace HybridCLR.Editor.AssemblyShadow
         private readonly string receiptPath, receiptHash, linkedReceiptPath, linkedReceiptHash, nativePath, nativeHash;
         private readonly IReadOnlyList<string> removedReferences;
 
-        private VerifiedLinkedRuntimeReferences(CompiledAssemblySet set, string root, AssemblySnapshotReceipt receipt, Binding[] evidence)
+        private VerifiedLinkedRuntimeReferences(CompiledAssemblySet set, string root, AssemblySnapshotReceipt receipt, Binding[] evidence, string verifiedNative)
         {
             boundSet = set; bindings = evidence;
             receiptPath = Path.Combine(root, AssemblySnapshot.ReceiptName); receiptHash = ShadowHash.File(receiptPath);
             linkedReceiptPath = Path.Combine(root, ShadowLinkedPlayerEvidence.DirectoryName, ShadowLinkedPlayerEvidence.ReceiptName);
             linkedReceiptHash = ShadowHash.File(linkedReceiptPath);
-            nativePath = receipt.nativeLibraryPath; nativeHash = receipt.nativeLibrarySha256;
+            nativePath = verifiedNative; nativeHash = receipt.nativeLibrarySha256;
             SnapshotHash = receipt.snapshotHash; LinkedPlayerHash = receipt.linkedPlayerReceiptHash;
             removedReferences = Array.AsReadOnly(bindings.Select(b => EdgeKey(b.consumer, b.provider)).OrderBy(s => s, StringComparer.Ordinal).ToArray());
             ProvenanceHash = ShadowHash.Text("assembly-shadow-linked-runtime-references:1\n" + SnapshotHash + "\n" + LinkedPlayerHash + "\n" + nativeHash + "\n" +
@@ -45,6 +45,12 @@ namespace HybridCLR.Editor.AssemblyShadow
         public static VerifiedLinkedRuntimeReferences Verify(string root, AssemblySnapshotReceipt expectedPlayerReceipt,
             CompiledAssemblySet currentSet, ShadowPolicyConfiguration derivedPolicy)
         {
+            return VerifyCore(root, expectedPlayerReceipt, currentSet, derivedPolicy, null);
+        }
+
+        internal static VerifiedLinkedRuntimeReferences VerifyCore(string root, AssemblySnapshotReceipt expectedPlayerReceipt,
+            CompiledAssemblySet currentSet, ShadowPolicyConfiguration derivedPolicy, string workflowLibrary)
+        {
             ShadowHash.Require(currentSet != null && derivedPolicy != null && expectedPlayerReceipt != null,
                 "LinkedRuntimeEvidenceMissing", "A loaded set, derived policy and expected Player receipt are required.");
             var receipt = AssemblySnapshot.ReadAndVerify(root, true);
@@ -54,7 +60,9 @@ namespace HybridCLR.Editor.AssemblyShadow
                 receipt.nativeLibraryPath == expectedPlayerReceipt.nativeLibraryPath && receipt.unityVersion == expectedPlayerReceipt.unityVersion &&
                 receipt.target == expectedPlayerReceipt.target && receipt.architecture == expectedPlayerReceipt.architecture,
                 "LinkedRuntimeSnapshotMismatch", "Expected and reverified Player/native identities differ.");
-            ShadowHash.Require(File.Exists(receipt.nativeLibraryPath) && ShadowHash.File(receipt.nativeLibraryPath) == receipt.nativeLibrarySha256,
+            string native = workflowLibrary ?? receipt.nativeLibraryPath;
+            if (workflowLibrary != null) ShadowWorkflow.RejectLinks(native);
+            ShadowHash.Require(File.Exists(native) && ShadowHash.File(native) == receipt.nativeLibrarySha256,
                 "LinkedRuntimeNativeMismatch", "The captured native Player artifact is absent or changed.");
 
             var inputs = receipt.assemblies.ToDictionary(f => Canonical(f.name), StringComparer.OrdinalIgnoreCase);
@@ -107,7 +115,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                     }
                 }
             }
-            return new VerifiedLinkedRuntimeReferences(currentSet, root, receipt, evidence.ToArray());
+            return new VerifiedLinkedRuntimeReferences(currentSet, root, receipt, evidence.ToArray(), native);
         }
 
         // Only compiled validation can consume this proof. Plain definitions and

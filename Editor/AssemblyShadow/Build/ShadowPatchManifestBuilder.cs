@@ -76,7 +76,8 @@ namespace HybridCLR.Editor.AssemblyShadow
                 ShadowHash.Require(!request.dllOnly || (!diff.RequiresResourceRebuild && !index.hasUnknown), "ResourceRebuildRequired",
                     "DLL-only rejected. Affected bundles: " + string.Join(", ", affected) + ". " + string.Join("; ", diff.reasons));
                 ShadowReflectionBindingEvidence.AddCompiledDependencies(policy, set.Assemblies.Values);
-                var linkedReferences = VerifiedLinkedRuntimeReferences.Verify(Path.Combine(baselineRoot, baseline.playerInputSnapshot), frozenReceipt, set, policy);
+                var linkedReferences = VerifiedLinkedRuntimeReferences.VerifyCore(Path.Combine(baselineRoot, baseline.playerInputSnapshot),
+                    frozenReceipt, set, policy, analysisOnly ? Path.Combine(baselineRoot, "Native/GameAssembly.dylib") : null);
                 ShadowReflectionBindingEvidence.ValidateCompiled(set, policy, request.currentCompileSnapshot, receipt, false, linkedReferences).ThrowIfInvalid();
                 var current = set.Assemblies.Values.ToArray();
                 string bootstrapAbi = ShadowBaselineManifestBuilder.BootstrapHash(current);

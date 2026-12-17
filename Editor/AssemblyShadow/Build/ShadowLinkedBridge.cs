@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Linq;
 using System.Text;
 
@@ -22,6 +23,11 @@ namespace HybridCLR.Editor.AssemblyShadow
         }
 
         readonly byte[] image;
+        readonly string source;
+        readonly Dictionary<string, ulong> functions = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        static readonly Regex Wrapper = new Regex(@"^__ZL?(\d+)(__M2N[F]?_|__N2M_|__ReversePInvokeMethod_)", RegexOptions.CultureInvariant);
+        static readonly Regex Row = new Regex("^\\s*\\{\"([^\"]+)\",\\s*(?:\\(Il2CppMethodPointer\\))?\"?([^\"}]+)\"?\\},", RegexOptions.Multiline);
+
         readonly List<Section> sections = new List<Section>();
         readonly Dictionary<string, ulong> symbols = new Dictionary<string, ulong>(StringComparer.Ordinal);
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
@@ -42,9 +48,10 @@ namespace HybridCLR.Editor.AssemblyShadow
             return Utf8.GetString(image, pos, end - pos);
         }
 
-        ShadowLinkedBridge(byte[] library)
+        ShadowLinkedBridge(byte[] library, string source)
         {
             image = library;
+            this.source = source;
             Check(BitConverter.IsLittleEndian && image.Length >= 32 && U32(0) == 0xfeedfacf &&
                 U32(4) == 0x100000c && U32(12) == 6, "Expected arm64 Mach-O dylib");
             checked
@@ -80,6 +87,14 @@ namespace HybridCLR.Editor.AssemblyShadow
                     int at = strings + (int)U32(entry);
                     if (at + 2 >= limit || image[at] != 95 || (image[at + 1] != 95 && image[at + 1] != 103)) continue;
                     string name = Text(at, limit);
+                    var match = Wrapper.Match(name);
+                    if (match.Success)
+                    {
+                        int length = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                        string key = name.Substring(match.Groups[2].Index, length);
+                        functions.Add(key, U64(entry + 8));
+                        continue;
+                    }
                     if (name != "_g_AssemblyShadowInventory" && !name.StartsWith("__ZN9hybridclr11interpreter", StringComparison.Ordinal)) continue;
                     ulong address = U64(entry + 8);
                     int section = image[entry + 5] - 1;
@@ -111,6 +126,14 @@ namespace HybridCLR.Editor.AssemblyShadow
             ulong address = symbols.Single(x => x.Key.EndsWith(suffix, StringComparison.Ordinal)).Value;
             var expected = entries.ToDictionary(x => x.key, x => x.capacity, StringComparer.Ordinal);
             int count = expected.Values.Sum();
+            string declaration = "hybridclr::interpreter::g_" + name + "[]";
+            int from = source.IndexOf(declaration, StringComparison.Ordinal);
+            Check(from >= 0 && from == source.LastIndexOf(declaration, StringComparison.Ordinal), name);
+            int end = source.IndexOf("};", from, StringComparison.Ordinal);
+            var rows = Row.Matches(source.Substring(from, end - from));
+            Check(rows.Count == count, name + " source count");
+            string last = null;
+            var groups = new HashSet<string>(StringComparer.Ordinal);
             int start = Offset(address, checked(16 * (count + 1)), "__DATA_CONST/__const", "__TEXT/__const");
             for (int i = 0; i < count; ++i)
             {
@@ -118,15 +141,30 @@ namespace HybridCLR.Editor.AssemblyShadow
                 string key = CString(U64(pos));
                 Check(expected.ContainsKey(key) && --expected[key] >= 0, name + " " + key);
                 ulong target = U64(pos + 8);
-                if (mapping) Check(CString(target).Length > 0, key);
-                else Offset(target, 4, "__TEXT/__text");
+                Check(rows[i].Groups[1].Value == key, name + " source key");
+                string value = rows[i].Groups[2].Value;
+                if (mapping) Check(CString(target) == value, key);
+                else
+                {
+                    Offset(target, 4, "__TEXT/__text");
+                    if (name == "reversePInvokeMethodStub")
+                    {
+                        if (last != key) Check(groups.Add(key), "Non-contiguous callback group " + key);
+                        last = key;
+                        Check(value == "__ReversePInvokeMethod_" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), value);
+                    }
+                    Check(functions.TryGetValue(value, out var symbol) && symbol == target, name + " " + value);
+                }
             }
             Check(U64(start + count * 16) == 0 && U64(start + count * 16 + 8) == 0, name + " terminator");
         }
 
         internal static void Verify(byte[] bytes, ShadowGenerationOutput bridge)
         {
-            var reader = new ShadowLinkedBridge(bytes);
+            string file = ShadowHash.SafeChild(Path.GetDirectoryName(bridge.ReceiptPath), bridge.OutputPath);
+            var content = File.ReadAllBytes(file);
+            Check(ShadowHash.Bytes(content) == bridge.OutputSha256, file);
+            var reader = new ShadowLinkedBridge(bytes, Utf8.GetString(content));
             string marker = ShadowWorkflowGeneration.Marker(bridge);
             int offset = reader.Offset(reader.symbols["_g_AssemblyShadowInventory"], marker.Length + 1, "__TEXT/__const");
             Check(reader.Text(offset, offset + marker.Length + 1) == marker, "Inventory marker");
