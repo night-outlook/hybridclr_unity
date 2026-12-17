@@ -34,7 +34,8 @@ namespace HybridCLR.Editor.AssemblyShadow
             public bool runtimeFinalizationRequired = true;
             public string patchId, baselineBuildId, baselineSha256, nativeSha256, snapshotHash;
             public string layoutSha256, capacitySha256, demandHash, genericHash, resourceReceiptSha256;
-            public string[] changedRoots, loadOrder, affectedBundles;
+            public string[] changedRoots, loadOrder, affectedBundles, requiredBundles;
+            public bool replaceAllBundles;
             public ShadowWorkflowIdentity identity;
             public FileEntry[] files;
             public CatalogEntry[] catalog;
@@ -216,7 +217,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 "DeliveryBaseline", id);
             bool resources = Directory.Exists(Path.Combine(analysis, "ResourceTarget"));
             ShadowHash.Require(summary.dllOnly == !resources && summary.resourceTreeSha256 ==
-                (resources ? ShadowWorkflowInputs.Tree(Path.Combine(analysis, "ResourceTarget")) : ShadowHash.Text("DLL-only")),
+                ShadowWorkflow.ResourceTree(analysis, summary.dllOnly, summary.replaceAllBundles),
                 "DeliveryResourceBinding", id);
             string snapshot = Path.Combine(analysis, resources ? "ResourceTarget/CompilerInputs" : "Compile/Snapshot");
             var captured = AssemblySnapshot.ReadAndVerify(snapshot, false);
@@ -292,7 +293,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             ulong supplemental = AddMetadata(providers, types, player.linkedPlayerReceipt, linked, files, payload);
             CheckEnvelope(reservation.aggregateDllBytes, capacity.aggregateDllBytes, supplemental);
             var receipt = Resources(analysis, baselineRoot, target, arch, baseline, patch, files, payload,
-                out var catalog, out var effective);
+                summary.replaceAllBundles, out var catalog, out var effective);
             return new Manifest { patchId = id, baselineBuildId = baseline.baselineBuildId,
                 baselineSha256 = summary.baselineSha256, nativeSha256 = player.nativeLibrarySha256,
                 snapshotHash = captured.snapshotHash, identity = identity, changedRoots = patch.changedRoots,
@@ -310,7 +311,9 @@ namespace HybridCLR.Editor.AssemblyShadow
                 },
                 catalog = catalog, catalogSha256 = effective.unityCatalogSha256,
                 resourceAbiHash = effective.resourceAbiHash, resourceIndexHash = effective.resourceIndexHash,
-                loadOrder = patch.loadOrder, affectedBundles = patch.resourceBundlesRequired, files = files.ToArray(),
+                loadOrder = patch.loadOrder, requiredBundles = patch.resourceBundlesRequired, files = files.ToArray(),
+                replaceAllBundles = summary.replaceAllBundles,
+                affectedBundles = catalog.Where(x => x.replaced).Select(x => x.name).ToArray(),
                 layoutSha256 = ShadowHash.File(Path.Combine(output, NativeLayoutAdmissionSnapshot.ReportName)),
                 capacitySha256 = ShadowHash.Text(JsonUtility.ToJson(capacity)), demandHash = summary.demandOutputHash,
                 genericHash = summary.genericDemandHash, resourceReceiptSha256 = receipt };
@@ -391,7 +394,7 @@ namespace HybridCLR.Editor.AssemblyShadow
 
         static string Resources(string analysis, string baselineRoot, BuildTarget target, string architecture,
             ShadowBaselineManifest baseline, ShadowPatchManifest patch, List<FileEntry> files, string payload,
-            out CatalogEntry[] catalog, out ShadowResourceBaselineReceipt effective)
+            bool replaceAll, out CatalogEntry[] catalog, out ShadowResourceBaselineReceipt effective)
         {
             var previous = ShadowResourceBaseline.ReadAndVerify(Path.Combine(baselineRoot, "ResourceInputs"), target, architecture);
             var receipt = previous.Receipt;
@@ -416,6 +419,9 @@ namespace HybridCLR.Editor.AssemblyShadow
                 replacement.bundles.Length == receipt.bundles.Length && affected.IsSubsetOf(receipt.bundles.Select(x => x.name)),
                 "DeliveryResources", "Expected complete snapshot-paired catalog and resource ABI.");
             effective = replacement;
+            // An explicit full replacement ships the entire verified catalog. A
+            // delta must still retain exact bytes, asset paths and dependencies.
+            if (replaceAll) affected.UnionWith(receipt.bundles.Select(x => x.name));
             var next = Catalog(current, affected);
             foreach (var old in receipt.bundles)
             {

@@ -56,6 +56,22 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
         }
 
         [Test]
+        public void FullCatalogNeedsExplicitStructuralMode()
+        {
+            string root = Path.GetFullPath("Library/M08Catalog-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(root, "ResourceTarget"));
+            try
+            {
+                var method = typeof(ShadowWorkflow).GetMethod("ResourceTree", BindingFlags.NonPublic | BindingFlags.Static);
+                Assert.AreNotEqual(method.Invoke(null, new object[] { root, false, true }),
+                    method.Invoke(null, new object[] { root, false, false }));
+                Assert.IsInstanceOf<ShadowBuildException>(Assert.Throws<TargetInvocationException>(() =>
+                    method.Invoke(null, new object[] { root, true, true })).InnerException);
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Test]
         public void MetadataMustMatchStrippedPlayerImage()
         {
             var catalog = new[] { new GenerationImage { name = "System.Core", role = "StrippedAot", sha256 = H('1'), mvid = "a" } };

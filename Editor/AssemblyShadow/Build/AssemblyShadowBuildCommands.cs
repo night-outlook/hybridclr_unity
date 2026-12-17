@@ -96,7 +96,8 @@ namespace HybridCLR.Editor.AssemblyShadow
                 settings.sourcePinFile, target, settings.architecture, AssemblyShadowSettingsUtil.CreatePolicyConfiguration(target),
                 string.IsNullOrWhiteSpace(define) ? new string[0] : new[] { define },
                 !WorkflowBoolean("-shadowAllowResourceRebuild", false), settings.includePdbInDevelopmentPatch,
-                WorkflowBoolean("-shadowDevelopment", EditorUserBuildSettings.development));
+                WorkflowBoolean("-shadowDevelopment", EditorUserBuildSettings.development),
+                replaceAllBundles: WorkflowBoolean("-shadowReplaceAllBundles", false));
             Debug.Log("[AssemblyShadow] Analysis only (NotDeployable): " + result);
         }
 
