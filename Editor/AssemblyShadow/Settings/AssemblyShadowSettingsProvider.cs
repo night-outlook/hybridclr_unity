@@ -29,7 +29,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             Draw("bootstrapAssemblyDefinitions", "Bootstrap assembly definitions");
             Draw("bootstrapAssemblyNames", "Additional bootstrap assembly names");
             EditorGUILayout.Space();
-            Draw("patchOutputRoot", "Patch output root");
+            Draw("patchOutputRoot", "Patch analysis output root (not deployable)");
             Draw("baselineOutputRoot", "Baseline output root");
             Draw("baselineManifestPath", "Baseline manifest");
             Draw("buildId", "Build ID");
