@@ -30,6 +30,17 @@ namespace HybridCLR.Editor.AssemblyShadow
             return Digest("source", pin.url, pin.revision);
         }
 
+        internal static ShadowWorkflowIdentity FromVerified(ShadowBaselineManifest baseline, ShadowSourcePins pins,
+            AssemblySnapshotReceipt player, ShadowGenerationOutput installed, string manifestHash, string snapshot, string artifact)
+        {
+            ShadowHash.Require(baseline.playerBuildGuid == player.buildGuid &&
+                baseline.nativeLibrarySha256 == player.nativeLibrarySha256 && baseline.playerInputSnapshotHash == player.snapshotHash &&
+                installed.Stage == "MethodBridge", "WorkflowPlayerIdentity", baseline.baselineBuildId);
+            var api = player.assemblies.Single(a => AssemblyIdentityUtil.CanonicalName(a.name) == "hybridclr.runtime");
+            return Create(baseline, pins, api.sha256, installed.OutputSha256, installed.OutputHash,
+                baseline.policyHash, manifestHash, snapshot, artifact);
+        }
+
         public static ShadowWorkflowIdentity Create(ShadowBaselineManifest baseline, ShadowSourcePins tools,
             string managedApiHash, string generatedAbiHash, string inventoryHash, string configurationHash,
             string baselineManifestHash, string snapshotHash, string artifactHash)

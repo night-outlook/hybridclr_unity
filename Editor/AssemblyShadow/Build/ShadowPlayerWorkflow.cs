@@ -19,6 +19,11 @@ namespace HybridCLR.Editor.AssemblyShadow
 
         static void Build(bool enabled)
         {
+            using (ShadowWorkflowInputs.Acquire()) BuildLocked(enabled);
+        }
+
+        static void BuildLocked(bool enabled)
+        {
             var settings = AssemblyShadowSettings.Instance;
             AssemblyShadowSettingsUtil.ValidateSettingsOrThrow(settings);
             var target = EditorUserBuildSettings.activeBuildTarget;
@@ -57,23 +62,37 @@ namespace HybridCLR.Editor.AssemblyShadow
             {
                 PlayerSettings.SetAdditionalIl2CppArgs(flag);
                 PrebuildCommand.GenerateAll();
-                string generated = GenerationHash();
-                ShadowPlayerInputCapture.Begin(snapshot, id, target, settings.architecture, pins,
-                    policy.assemblies.Where(a => a.isShadowCapable).Select(a => a.name).ToArray(), defines);
-                try
+                string inventory = Path.Combine(root, "Inventory");
+                ShadowGenerationOutput bridge = null;
+                if (enabled)
                 {
-                    var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-                        scenes = scenes, locationPathName = Path.Combine(root, id + ".app"),
-                        target = target, targetGroup = BuildTargetGroup.Standalone,
-                        options = BuildOptions.Development | BuildOptions.DetailedBuildReport | BuildOptions.CleanBuildCache,
-                        extraScriptingDefines = defines
-                    });
-                    ShadowPlayerInputCapture.CompleteSuccessfulBuild(report);
+                    string compiler = AssemblySnapshot.CompileWithOptions(Path.Combine(root, "Compiler"), target,
+                        settings.architecture, pins, policy, new string[0], true);
+                    bridge = ShadowWorkflowGeneration.Generate(inventory, compiler, policy,
+                        policy.assemblies.Where(a => a.isShadowCapable).Select(a => a.name).ToArray(),
+                        SettingsUtil.GetAssembliesPostIl2CppStripDir(target), true);
                 }
-                finally { ShadowPlayerInputCapture.End(); }
-                ShadowHash.Require(generated == GenerationHash() && installation == PinnedSourceInstaller.VerifyWorkflowInstallation() &&
-                    PlayerSettings.GetAdditionalIl2CppArgs() == flag, "WorkflowGenerationChanged", root);
-                File.WriteAllText(Path.Combine(root, "generation.sha256"), generated);
+                using (enabled ? ShadowWorkflowGeneration.Install(inventory, bridge) : null)
+                {
+                    string generated = GenerationHash();
+                    ShadowPlayerInputCapture.Begin(snapshot, id, target, settings.architecture, pins,
+                        policy.assemblies.Where(a => a.isShadowCapable).Select(a => a.name).ToArray(), defines);
+                    try
+                    {
+                        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
+                            scenes = scenes, locationPathName = Path.Combine(root, id + ".app"),
+                            target = target, targetGroup = BuildTargetGroup.Standalone,
+                            options = BuildOptions.Development | BuildOptions.DetailedBuildReport | BuildOptions.CleanBuildCache,
+                            extraScriptingDefines = defines
+                        });
+                        ShadowPlayerInputCapture.CompleteSuccessfulBuild(report);
+                    }
+                    finally { ShadowPlayerInputCapture.End(); }
+                    ShadowHash.Require(generated == GenerationHash() && installation == PinnedSourceInstaller.VerifyWorkflowInstallation() &&
+                        PlayerSettings.GetAdditionalIl2CppArgs() == flag, "WorkflowGenerationChanged", root);
+                    File.WriteAllText(Path.Combine(root, "generation.sha256"), generated);
+                    if (enabled) ShadowWorkflowGeneration.RequireLinked(bridge, AssemblySnapshot.ReadAndVerify(snapshot, true));
+                }
             }
             finally { PlayerSettings.SetAdditionalIl2CppArgs(original); }
 
@@ -84,7 +103,18 @@ namespace HybridCLR.Editor.AssemblyShadow
                 playerInputSnapshot = snapshot, resourceBaselinePath = resources, outputDirectory = output,
                 buildId = id, target = target, architecture = settings.architecture, sourcePins = pins, policy = policy,
                 resources = JsonUtility.FromJson<ShadowResourceBuildMap>(File.ReadAllText(settings.resourceBuildMapPath))
-            }, (directory, player) => facade.Capture(directory, player));
+            }, (directory, player) => {
+                facade.Capture(directory, player);
+                string inventory = Path.Combine(directory, "Inventory");
+                GenerationIO.CopyTree(Path.Combine(root, "Inventory"), inventory);
+                var installed = ShadowWorkflowGeneration.Read(inventory, target, settings.architecture);
+                ShadowWorkflowGeneration.RequireLinked(installed, player);
+                string path = Path.Combine(directory, "baseline-manifest.json");
+                var baseline = JsonUtility.FromJson<ShadowBaselineManifest>(File.ReadAllText(path));
+                var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, ShadowHash.File(path),
+                    player.snapshotHash, player.nativeLibrarySha256);
+                ShadowArtifactWriter.Json(directory, "workflow-identity.json", identity);
+            });
             session.playerInputSnapshot = snapshot;
             session.baselineManifestPath = Path.Combine(output, "baseline-manifest.json");
             session.baselineBuildId = id;

@@ -46,14 +46,36 @@ namespace HybridCLR.Editor.AssemblyShadow
             string pinsPath, BuildTarget target, string architecture, ShadowPolicyConfiguration policy,
             string[] defines, bool dllOnly, bool includePdb, bool development)
         {
+            using (ShadowWorkflowInputs.Acquire())
+                return AnalyzeLocked(destinationRoot, patchId, baselinePath, pinsPath, target, architecture, policy,
+                    defines, dllOnly, includePdb, development);
+        }
+
+        static string AnalyzeLocked(string destinationRoot, string patchId, string baselinePath,
+            string pinsPath, BuildTarget target, string architecture, ShadowPolicyConfiguration policy,
+            string[] defines, bool dllOnly, bool includePdb, bool development)
+        {
             string destination = Output(destinationRoot, patchId);
+            string baselineRoot = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
+            var inputs = ShadowWorkflowInputs.Sources();
+            var baselineTree = ShadowWorkflowInputs.Tree(baselineRoot);
             RejectLinks(baselinePath);
             RejectLinks(pinsPath);
+            ShadowHash.Require(Path.GetFullPath(pinsPath) == Path.GetFullPath("ProjectSettings/AssemblyShadowSourcePins.json"),
+                "WorkflowPins", pinsPath);
             string baselineHash = ShadowHash.File(baselinePath);
             string pinsHash = ShadowHash.File(pinsPath);
             var pins = ShadowSourcePins.Read(pinsPath, target, architecture);
             var baseline = ShadowArtifactWriter.ReadVerifiedManifest<ShadowBaselineManifest>(baselinePath);
             ShadowSourcePins.RequireCompatible(baseline.sourcePins, pins);
+            var player = AssemblySnapshot.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.playerInputSnapshot), true);
+            var installed = ShadowWorkflowGeneration.Read(Path.Combine(baselineRoot, "Inventory"), target, architecture);
+            ShadowWorkflowGeneration.RequireLinked(installed, player);
+            ShadowWorkflowFacade.Verify(Path.Combine(baselineRoot, baseline.playerInputSnapshot), player);
+            var expected = ShadowWorkflowIdentity.FromVerified(baseline, baseline.sourcePins, player, installed,
+                baselineHash, player.snapshotHash, player.nativeLibrarySha256);
+            ShadowHash.Require(File.ReadAllText(Path.Combine(baselineRoot, "workflow-identity.json")) ==
+                JsonUtility.ToJson(expected, true), "WorkflowIdentity", baselineRoot);
             string staging = ShadowArtifactWriter.Begin(destination);
             string snapshot = AssemblySnapshot.CompileWithOptions(Path.Combine(staging, "Compile"), target, architecture, pins, policy, defines, development);
             var captured = AssemblySnapshot.ReadAndVerify(snapshot, false);
@@ -75,6 +97,14 @@ namespace HybridCLR.Editor.AssemblyShadow
                 ShadowHash.Require(source.sha256 == entry.sha256 &&
                     ShadowHash.File(ShadowHash.SafeChild(output, entry.dll)) == source.sha256, "WorkflowClosure", entry.name);
             }
+            ShadowCompilerModeEvidence.ReadAndVerify(snapshot, development);
+            var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, baselineHash,
+                captured.snapshotHash, ShadowHash.File(Path.Combine(output, "patch-analysis.json")));
+            ShadowWorkflowIdentity.RequireSameToolchain(expected, identity);
+            ShadowArtifactWriter.Json(staging, "workflow-identity.json", identity);
+            ShadowHash.Require(inputs == ShadowWorkflowInputs.Sources() && baselineTree == ShadowWorkflowInputs.Tree(baselineRoot),
+                "WorkflowDrift", baselineRoot);
+            ShadowWorkflowInputs.Tree(staging);
             ShadowArtifactWriter.Json(staging, "analysis.json", new Analysis {
                 baselineSha256 = baselineHash, snapshotHash = captured.snapshotHash,
                 patchSha256 = ShadowHash.File(Path.Combine(output, "patch-analysis.json"))

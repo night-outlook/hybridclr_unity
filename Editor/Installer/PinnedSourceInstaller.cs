@@ -168,6 +168,13 @@ namespace HybridCLR.Editor.Installer
             var pins = ReadPins();
             ValidateProjectIdentity(pins);
             var repos = GetRepositories(pins);
+            // The workflow consumes the flat schema. Never mix it with different nested revisions.
+            if (repos.hybridclr == null || repos.hybridclrUnity == null || repos.il2cppPlus == null || repos.demo == null ||
+                JsonUtility.ToJson(repos.hybridclr) != JsonUtility.ToJson(pins.hybridclr) ||
+                JsonUtility.ToJson(repos.hybridclrUnity) != JsonUtility.ToJson(pins.hybridclrUnity) ||
+                JsonUtility.ToJson(repos.il2cppPlus) != JsonUtility.ToJson(pins.il2cppPlus) ||
+                JsonUtility.ToJson(repos.demo) != JsonUtility.ToJson(pins.demo))
+                throw new InvalidDataException("The workflow requires consistent flat source pins.");
             var runtime = ResolveRepository("hybridclr", repos.hybridclr, true);
             var package = ResolveRepository("hybridclrUnity", repos.hybridclrUnity, true);
             var native = ResolveRepository("il2cppPlus", repos.il2cppPlus, true);
