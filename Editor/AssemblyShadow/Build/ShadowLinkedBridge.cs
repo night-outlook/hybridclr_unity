@@ -168,7 +168,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             string marker = ShadowWorkflowGeneration.Marker(bridge);
             int offset = reader.Offset(reader.symbols["_g_AssemblyShadowInventory"], marker.Length + 1, "__TEXT/__const");
             Check(reader.Text(offset, offset + marker.Length + 1) == marker, "Inventory marker");
-            var receipt = bridge.Receipt;
+            var receipt = bridge.Tables;
             reader.VerifyTable("managed2nativeStub", receipt.managedToNative);
             reader.VerifyTable("native2managedStub", receipt.nativeToManaged);
             reader.VerifyTable("adjustThunkStub", receipt.adjustThunks);

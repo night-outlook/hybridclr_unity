@@ -106,6 +106,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         public string resourceIndexPath = "resource-script-index.json";
         public string resourceIndexHash;
         public string bundleDirectory = "Bundles";
+        public string unityCatalogSha256;
         public string[] candidateAssemblies;
         public ShadowResourceBuildMap buildMap;
         public ShadowBundleArtifact[] bundles;
@@ -199,6 +200,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 provenance = FreshBuildProvenance, unityVersion = Application.unityVersion, target = request.target.ToString(), architecture = request.architecture,
                 compilerSnapshotHash = input.snapshotHash, compilerDefines = compilerDefines, editorScriptingDefines = editorDefines,
                 candidateAssemblies = candidates, buildMap = PortableMap(request.resources),
+                unityCatalogSha256 = ShadowHash.File(Path.Combine(bundlesRoot, "Bundles")),
                 bundles = builds.Select(b => new ShadowBundleArtifact { name = b.assetBundleName, assets = ShadowHash.Sorted(b.assetNames),
                     sha256 = ShadowHash.File(Path.Combine(bundlesRoot, b.assetBundleName)) }).OrderBy(b => b.name, StringComparer.Ordinal).ToArray(),
                 sources = sources, sourceSetHash = ComputeSourceSetHash(sources), scripts = scripts, dependencies = request.policy.dependencies,

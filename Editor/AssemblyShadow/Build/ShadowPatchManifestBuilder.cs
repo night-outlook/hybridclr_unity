@@ -48,6 +48,17 @@ namespace HybridCLR.Editor.AssemblyShadow
                 !Directory.Exists(Path.Combine(baselineRoot, "Inventory")) &&
                 !File.Exists(Path.Combine(baselineRoot, "Native/GameAssembly.dylib"))),
                 "DeliveryRequired", "Use the development admission workflow for an inventoried Player.");
+            if (!analysisOnly)
+            {
+                // The workflow marker is compiled into the linked translation unit.
+                // Removing editor sidecars cannot downgrade the actual Player to legacy.
+                var snapshot = AssemblySnapshot.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.playerInputSnapshot), true);
+                byte[] image = File.ReadAllBytes(snapshot.nativeLibraryPath);
+                ShadowHash.Require(snapshot.nativeLibrarySha256 == baseline.nativeLibrarySha256 &&
+                    snapshot.buildGuid == baseline.playerBuildGuid && ShadowHash.Bytes(image) == snapshot.nativeLibrarySha256 &&
+                    System.Text.Encoding.ASCII.GetString(image).IndexOf("AssemblyShadow.MethodBridge.", StringComparison.Ordinal) < 0,
+                    "DeliveryRequired", "Inventoried Player requires joint admission.");
+            }
             var frozenResources = ShadowResourceBaseline.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.resourceBaselinePath), request.target, request.architecture);
             ShadowHash.Require(ShadowHash.File(Path.Combine(frozenResources.Root, ShadowResourceBaseline.ReceiptName)) == baseline.resourceBuildReceiptHash,
                 "BaselineResourceReceiptMismatch", "Frozen resource build receipt changed.");

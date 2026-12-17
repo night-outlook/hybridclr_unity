@@ -9,6 +9,23 @@ namespace HybridCLR.Editor.AssemblyShadow
 {
     public static class ShadowBaselineManifestBuilder
     {
+        internal static MetadataCapacityProfile2PreliminaryReport Reservation(string root, AssemblySnapshotReceipt receipt,
+            out MetadataEncodingProfile2 profile)
+        {
+            var ordinaryInputs = MetadataCapacityPlanner.OrdinaryInputs(root, receipt);
+            profile = MetadataEncodingProfile.CreateCurrentV2(receipt.sourcePins);
+            var profileInputs = ordinaryInputs.Select(input => new MetadataCapacityProfile2Input
+            {
+                name = input.name,
+                dllSize = input.dllSize,
+                sha256 = input.sha256,
+            }).ToArray();
+            var capacity = MetadataCapacityPlannerProfile2.PreliminaryPlan(profileInputs, 0);
+            capacity.nativeSourceRevision = profile.nativeSourceRevision;
+            capacity.nativeCodecHeaderSha256 = profile.nativeCodecHeaderSha256;
+            return capacity;
+        }
+
         public static ShadowBaselineManifest Build(ShadowBaselineBuildRequest request)
         {
             return BuildCore(request, null);
@@ -52,17 +69,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 // Capacity admission is derived from the verified Player snapshot
                 // and the installed native helper. It is completed before the
                 // immutable publication directory is created.
-                var ordinaryInputs = MetadataCapacityPlanner.OrdinaryInputs(request.playerInputSnapshot, receipt);
-                var profile = MetadataEncodingProfile.CreateCurrentV2(receipt.sourcePins);
-                var profileInputs = ordinaryInputs.Select(input => new MetadataCapacityProfile2Input
-                {
-                    name = input.name,
-                    dllSize = input.dllSize,
-                    sha256 = input.sha256,
-                }).ToArray();
-                var capacity = MetadataCapacityPlannerProfile2.PreliminaryPlan(profileInputs, 0);
-                capacity.nativeSourceRevision = profile.nativeSourceRevision;
-                capacity.nativeCodecHeaderSha256 = profile.nativeCodecHeaderSha256;
+                var capacity = Reservation(request.playerInputSnapshot, receipt, out var profile);
                 ShadowHash.Require(capacity.admissionAccepted,
                     "MetadataCapacityExceeded", "Profile 2 preliminary metadata admission failed before publication at " +
                     (capacity.firstFailingAssembly ?? "<unknown>") + " (index " + capacity.firstFailingIndex + ", reason " + capacity.failureReason + ").");

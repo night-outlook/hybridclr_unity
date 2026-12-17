@@ -1,10 +1,22 @@
 using System.IO;
+using System.Reflection;
 using NUnit.Framework;
 
 namespace HybridCLR.Editor.AssemblyShadow.Tests
 {
     public class ShadowWorkflowTests
     {
+        static object Invoke(string method, params object[] args)
+        {
+            var owner = method == "Tree" ? typeof(ShadowDelivery).Assembly.GetType(
+                "HybridCLR.Editor.AssemblyShadow.ShadowWorkflowInputs", true) : typeof(ShadowDelivery);
+            try { return owner.GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, args); }
+            catch (TargetInvocationException e) when (e.InnerException is ShadowBuildException)
+            {
+                throw e.InnerException;
+            }
+        }
+
         static string H(char c) => new string(c, 64);
         static ShadowRepositoryPin Pin(char c) => new ShadowRepositoryPin { url = "project", revision = new string(c, 40) };
         static ShadowSourcePins Pins(char editor) => new ShadowSourcePins {
@@ -28,6 +40,50 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
                 }
             };
             return ShadowWorkflowIdentity.Create(b, Pins(editor), H(api), H(bridge), H(inventory), H('4'), H('5'), H('6'), H('7'));
+        }
+
+        [TestCase("M2N", "alternate", "same", 1)]
+        [TestCase("N2M", "installed", "changed", 1)]
+        [TestCase("ReversePInvoke", "installed", "same", 3)]
+        [TestCase("Struct", "alternate", "same", 1)]
+        public void CoverageRequiresInstalledKeyAbiAndSlots(string kind, string key, string abi, int capacity)
+        {
+            var available = new[] { new GenerationAbiEntry { key = "installed", abi = "same", capacity = 2 } };
+            var wanted = new[] { new GenerationAbiEntry { key = key, abi = abi, capacity = capacity } };
+            var assemblies = new[] { "Demand" };
+            Invoke("RequireKeys", available, available, kind, assemblies);
+            Assert.Throws<ShadowBuildException>(() => Invoke("RequireKeys", available, wanted, kind, assemblies));
+        }
+
+        [TestCase("missing")]
+        [TestCase("substituted")]
+        [TestCase("extra")]
+        [TestCase("marker")]
+        [TestCase("same-editor")]
+        public void RejectIncompleteOrSubstitutedCandidate(string scenario)
+        {
+            string root = Path.GetFullPath("Library/test-" + System.Guid.NewGuid().ToString("N"));
+            string payload = Path.Combine(root, "Content");
+            Directory.CreateDirectory(payload);
+            try
+            {
+                string path = Path.Combine(payload, "deployment.json");
+                File.WriteAllText(path, "{}");
+                string file = Path.Combine(payload, "A1.dll");
+                File.WriteAllText(file, "v1");
+                File.WriteAllText(Path.Combine(root, "candidate.json"),
+                    "{\"scope\":\"UnsignedDevelopmentOnly\",\"preparedBy\":42,\"manifestSha256\":\"" +
+                    ShadowHash.File(path) + "\",\"contentSha256\":\"" + Invoke("Tree", payload) + "\"}");
+                Invoke("CheckCandidate", root, root, 43);
+                int pid = 43;
+                if (scenario == "missing") File.Delete(file);
+                if (scenario == "substituted") File.WriteAllText(file, "v2");
+                if (scenario == "extra") File.WriteAllText(file + ".bak", "x");
+                if (scenario == "marker") File.WriteAllText(Path.Combine(root, "development-ready.json"), "{}");
+                if (scenario == "same-editor") pid = 42;
+                Assert.Throws<ShadowBuildException>(() => Invoke("CheckCandidate", root, root, pid));
+            }
+            finally { Directory.Delete(root, true); }
         }
 
         [Test]

@@ -37,7 +37,8 @@ namespace HybridCLR.Editor.AssemblyShadow
         {
             public int schemaVersion = 1;
             public string disposition = "NotDeployable";
-            public bool development;
+            public bool development, dllOnly;
+            public string resourceTreeSha256;
             public string baselineSha256, snapshotHash, patchSha256, compilerModeSha256, workflowIdentitySha256, inputTreeSha256;
             public string demandOutputHash, genericDemandHash;
         }
@@ -46,17 +47,18 @@ namespace HybridCLR.Editor.AssemblyShadow
         // This operation never writes a deployment receipt.
         public static string CompileAndAnalyze(string destinationRoot, string patchId, string baselinePath,
             string pinsPath, BuildTarget target, string architecture, ShadowPolicyConfiguration policy,
-            string[] defines, bool dllOnly, bool includePdb, bool development)
+            string[] defines, bool dllOnly, bool includePdb, bool development, ShadowResourceBuildMap resourceMap = null)
         {
             using (ShadowWorkflowInputs.Acquire())
                 return AnalyzeLocked(destinationRoot, patchId, baselinePath, pinsPath, target, architecture, policy,
-                    defines, dllOnly, includePdb, development);
+                    defines, dllOnly, includePdb, development, resourceMap);
         }
 
         static string AnalyzeLocked(string destinationRoot, string patchId, string baselinePath,
             string pinsPath, BuildTarget target, string architecture, ShadowPolicyConfiguration policy,
-            string[] defines, bool dllOnly, bool includePdb, bool development)
+            string[] defines, bool dllOnly, bool includePdb, bool development, ShadowResourceBuildMap resourceMap = null)
         {
+            ShadowHash.Require(!dllOnly || resourceMap == null, "WorkflowResourceMode", patchId);
             string destination = Output(destinationRoot, patchId);
             string baselineRoot = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
             var inputs = ShadowWorkflowInputs.Sources();
@@ -92,7 +94,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 string root = ShadowResourceBaseline.Build(new ShadowResourceBuildRequest {
                     outputDirectory = Path.Combine(staging, "ResourceTarget"), target = target, architecture = architecture,
                     sourcePins = pins, policy = policy, extraScriptingDefines = defines, captureCompilerMode = true,
-                    developmentBuild = development, resources = JsonUtility.FromJson<ShadowResourceBuildMap>(
+                    developmentBuild = development, resources = resourceMap ?? JsonUtility.FromJson<ShadowResourceBuildMap>(
                         File.ReadAllText(settings.resourceBuildMapPath))
                 });
                 var resources = ShadowResourceBaseline.ReadAndVerify(root, target, architecture);
@@ -127,9 +129,11 @@ namespace HybridCLR.Editor.AssemblyShadow
                 patch.loadOrder.Select(AssemblyIdentityUtil.CanonicalName)), "WorkflowDemandOrder", patchId);
             ShadowGenerationOutput.RequireCoverage(installed, demand);
             var generic = ShadowWorkflowGeneration.Generic(demandRoot, target, architecture);
+            string resourceTree = dllOnly ? ShadowHash.Text("DLL-only") :
+                ShadowWorkflowInputs.Tree(Path.Combine(staging, "ResourceTarget"));
             var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, baselineHash,
                 captured.snapshotHash, ShadowHash.Text(ShadowHash.File(Path.Combine(output, "patch-analysis.json")) +
-                    ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)) + inputs + demand.OutputHash + generic.OutputHash));
+                    ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)) + inputs + demand.OutputHash + generic.OutputHash + resourceTree));
             ShadowWorkflowIdentity.Transition(expected, identity);
             ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
             ShadowArtifactWriter.Json(staging, "workflow-identity.json", identity);
@@ -138,6 +142,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowWorkflowInputs.Tree(staging);
             ShadowArtifactWriter.Json(staging, "analysis.json", new Analysis {
                 development = development, inputTreeSha256 = inputs,
+                dllOnly = dllOnly, resourceTreeSha256 = resourceTree,
                 demandOutputHash = demand.OutputHash, genericDemandHash = generic.OutputHash,
                 compilerModeSha256 = ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)),
                 workflowIdentitySha256 = ShadowHash.File(Path.Combine(staging, "workflow-identity.json")),

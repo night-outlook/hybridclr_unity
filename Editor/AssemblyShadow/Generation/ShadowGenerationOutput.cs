@@ -41,6 +41,36 @@ namespace HybridCLR.Editor.AssemblyShadow
         public string OutputSha256 { get { return receipt.outputSha256; } }
         public bool Development { get { return receipt.development; } }
         public string[] EmittedAssemblyNames { get { return (receipt.emittedAssemblyNames ?? new string[0]).ToArray(); } }
+        // Keep the full defensive-copy API. Link and admission checks only need
+        // independent table rows, not a JSON round trip through the collector catalog.
+        internal string PlanHash => receipt.planHash;
+        internal sealed class BridgeTables
+        {
+            internal readonly GenerationAbiEntry[] managedToNative, nativeToManaged, adjustThunks,
+                reversePInvoke, calli, structMappings;
+            internal readonly string[] nativeCallSignatures;
+
+            internal BridgeTables(ShadowGenerationOutputReceipt value)
+            {
+                managedToNative = Copy(value.managedToNative);
+                nativeToManaged = Copy(value.nativeToManaged);
+                adjustThunks = Copy(value.adjustThunks);
+                reversePInvoke = Copy(value.reversePInvoke);
+                calli = Copy(value.calli);
+                structMappings = Copy(value.structMappings);
+                nativeCallSignatures = value.nativeCallSignatures.ToArray();
+            }
+
+            static GenerationAbiEntry[] Copy(GenerationAbiEntry[] rows)
+            {
+                return rows.Select(row => new GenerationAbiEntry {
+                    key = row.key, abi = row.abi, capacity = row.capacity
+                }).ToArray();
+            }
+        }
+
+        internal BridgeTables Tables => new BridgeTables(receipt);
+
         public ShadowGenerationOutputReceipt Receipt { get { return GenerationIO.Clone(receipt); } }
         internal ShadowGenerationOutput(string path, ShadowGenerationOutputReceipt receipt, VerifiedGenerationPlan plan, VerifiedGenerationAotInputs aot, string receiptSha256)
         {

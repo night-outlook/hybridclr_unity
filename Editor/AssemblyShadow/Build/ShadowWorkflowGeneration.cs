@@ -29,7 +29,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             AOTReferenceGeneratorCommand.GenerateAOTGenericReference(plan, aot, Path.Combine(root, "GenericReferences.cs"));
             var output = MethodBridgeGeneratorCommand.GenerateMethodBridgeAndReversePInvokeWrapper(plan, aot,
                 Path.Combine(SettingsUtil.TemplatePathInPackage, Bridge + ".tpl"), Path.Combine(root, Bridge), development);
-            ShadowHash.Require(output.Receipt.planHash == plan.PlanHash && plan.Receipt.snapshotHash == receipt.snapshotHash,
+            ShadowHash.Require(output.PlanHash == plan.PlanHash && plan.Receipt.snapshotHash == receipt.snapshotHash,
                 "WorkflowGeneration", root);
             return output;
         }
