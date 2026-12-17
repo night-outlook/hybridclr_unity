@@ -181,7 +181,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             return files.OrderBy(file => file.assemblyIdentity, StringComparer.Ordinal).ToArray();
         }
 
-        private static string RuntimeFacadePath(BuildTarget target, out string profile)
+        internal static string RuntimeFacadePath(BuildTarget target, out string profile)
         {
             // This version-pinned target-aware native Editor API selects the
             // same IL2CPP profile as the actual linker. The public compilation

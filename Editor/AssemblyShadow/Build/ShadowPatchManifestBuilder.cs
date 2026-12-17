@@ -93,9 +93,9 @@ namespace HybridCLR.Editor.AssemblyShadow
                 // Resource compatibility is not native layout compatibility.
                 // Compare the actual linked baseline, not the pre-strip semantic
                 // inputs, and reject definite V1 failures before creating output.
-                var nativeLayout = NativeLayoutAdmissionSnapshot.AnalyzeAndRequire(
+                var nativeLayout = NativeLayoutAdmissionSnapshot.AnalyzeCore(
                     Path.Combine(baselineRoot, baseline.playerInputSnapshot), frozenReceipt,
-                    request.currentCompileSnapshot, receipt, order);
+                    request.currentCompileSnapshot, receipt, order, analysisOnly);
                 // R01 capacity admission is a new capability gate. Keep it after
                 // the existing resource and compiled-policy checks so legacy
                 // rejection ordering remains observable, then fail closed for a

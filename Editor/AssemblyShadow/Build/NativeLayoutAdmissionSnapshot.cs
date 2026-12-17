@@ -49,6 +49,13 @@ namespace HybridCLR.Editor.AssemblyShadow
             AssemblySnapshotReceipt baseline, string targetSnapshot, AssemblySnapshotReceipt target,
             string[] loadOrder)
         {
+            return AnalyzeCore(baselineSnapshot, baseline, targetSnapshot, target, loadOrder, false);
+        }
+
+        internal static NativeLayoutAdmissionSnapshotReport AnalyzeCore(string baselineSnapshot,
+            AssemblySnapshotReceipt baseline, string targetSnapshot, AssemblySnapshotReceipt target,
+            string[] loadOrder, bool workflow)
+        {
             ShadowHash.Require(baseline != null && target != null && loadOrder != null,
                 "NativeLayoutInput", "Two verified snapshots and a target load order are required.");
             // Do not accept a caller-supplied inventory merely because a prior
@@ -84,6 +91,14 @@ namespace HybridCLR.Editor.AssemblyShadow
                     "NativeLayoutResolutionProofChanged", "Linked retargeting proof has a different source/target binding.");
                 runtimeFacade = File.ReadAllBytes(Regular(baselineSnapshot, proof.facadePath)); facadeHash = proof.facadeSha256;
                 ShadowHash.Require(ShadowHash.Bytes(runtimeFacade) == facadeHash, "NativeLayoutResolutionFacadeHash", proof.facadePath);
+            }
+            else if (workflow)
+            {
+                runtimeFacade = ShadowWorkflowFacade.Verify(baselineSnapshot, baseline);
+                facadeHash = ShadowHash.Bytes(runtimeFacade);
+            }
+            if (runtimeFacade != null)
+            {
                 var references = target.references.Where(f => AssemblyIdentityUtil.CanonicalName(f.name) == "netstandard").ToArray();
                 ShadowHash.Require(references.Length == 1, "NativeLayoutResolutionFrameworkMissing", "The compiler facade must be a captured reference, never a primary assembly.");
                 byte[] compilerFacade = after[AssemblyIdentityUtil.CanonicalName(references[0].name)]; compilerHash = references[0].sha256;
@@ -107,7 +122,12 @@ namespace HybridCLR.Editor.AssemblyShadow
                 // replacement. The resolver itself used only privately owned bytes.
                 Recheck(baselineSnapshot, linkedFiles);
                 Recheck(targetSnapshot, target.assemblies.Concat(target.references));
-                if (runtimeFacade != null)
+                if (runtimeFacade != null && string.IsNullOrEmpty(baseline.linkedPlayerReceipt.reflectionBindingEvidenceHash))
+                {
+                    ShadowHash.Require(ShadowHash.Bytes(ShadowWorkflowFacade.Verify(baselineSnapshot, baseline)) == facadeHash,
+                        "NativeLayoutResolutionFacadeHash", "Workflow runtime facade changed.");
+                }
+                else if (runtimeFacade != null)
                 {
                     ShadowHash.Require(ShadowHash.File(Regular(baselineSnapshot, ShadowReflectionBindingLinkedEvidence.ReceiptPath)) ==
                         baseline.linkedPlayerReceipt.reflectionBindingEvidenceHash, "NativeLayoutResolutionProofChanged", "Captured proof changed during comparison.");

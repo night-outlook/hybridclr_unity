@@ -11,6 +11,11 @@ namespace HybridCLR.Editor.AssemblyShadow
     {
         public static ShadowBaselineManifest Build(ShadowBaselineBuildRequest request)
         {
+            return BuildCore(request, null);
+        }
+
+        internal static ShadowBaselineManifest BuildCore(ShadowBaselineBuildRequest request, Action<string, AssemblySnapshotReceipt> capture)
+        {
             ShadowHash.Require(request != null && request.policy != null, "InvalidBaselineRequest", "Policy is required.");
             ShadowHash.Require(!string.IsNullOrWhiteSpace(request.resourceBaselinePath), "ResourceReceiptRequired", "Build and freeze baseline resources before associating them with a Player.");
             var receipt = AssemblySnapshot.ReadAndVerify(request.playerInputSnapshot, true);
@@ -87,6 +92,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 ShadowArtifactWriter.Json(temporary, "baseline-manifest.json", manifest);
                 CopySnapshot(request.playerInputSnapshot, temporary, receipt);
                 CopyResourceEvidence(frozenResources.Root, temporary);
+                capture?.Invoke(temporary, receipt);
                 ShadowArtifactWriter.Finish(temporary, request.outputDirectory, "baseline-manifest.json");
                 return manifest;
             }

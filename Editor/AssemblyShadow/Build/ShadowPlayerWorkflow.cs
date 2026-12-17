@@ -43,6 +43,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             if (enabled) ShadowHash.Require(!Directory.Exists(output) && !File.Exists(output), "ArtifactExists", output);
             var root = ShadowWorkflow.Output(Path.Combine("HybridCLRData/AssemblyShadow/Players", enabled ? "ON" : "OFF"), id);
             ShadowHash.Require(!Directory.Exists(root) && !File.Exists(root), "ArtifactExists", root);
+            var facade = ShadowWorkflowFacade.ReadCurrent(target);
             var installation = PinnedSourceInstaller.VerifyWorkflowInstallation();
             string original = PlayerSettings.GetAdditionalIl2CppArgs();
             var flag = "--compiler-flags=\"-DHYBRIDCLR_ENABLE_ASSEMBLY_SHADOW=" + (enabled ? "1" : "0") + "\"";
@@ -79,11 +80,11 @@ namespace HybridCLR.Editor.AssemblyShadow
             if (!enabled) return;
             var session = ShadowBuildSession.Load();
             var resources = string.IsNullOrEmpty(settings.resourceBaselinePath) ? session.resourceBaselinePath : settings.resourceBaselinePath;
-            ShadowBaselineManifestBuilder.Build(new ShadowBaselineBuildRequest {
+            ShadowBaselineManifestBuilder.BuildCore(new ShadowBaselineBuildRequest {
                 playerInputSnapshot = snapshot, resourceBaselinePath = resources, outputDirectory = output,
                 buildId = id, target = target, architecture = settings.architecture, sourcePins = pins, policy = policy,
                 resources = JsonUtility.FromJson<ShadowResourceBuildMap>(File.ReadAllText(settings.resourceBuildMapPath))
-            });
+            }, (directory, player) => facade.Capture(directory, player));
             session.playerInputSnapshot = snapshot;
             session.baselineManifestPath = Path.Combine(output, "baseline-manifest.json");
             session.baselineBuildId = id;
