@@ -106,7 +106,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             return value == "true";
         }
 
-        private static string WorkflowArgument(string name, string fallback)
+        internal static string WorkflowArgument(string name, string fallback)
         {
             var args = Environment.GetCommandLineArgs();
             var index = Array.IndexOf(args, name);

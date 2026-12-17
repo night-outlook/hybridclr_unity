@@ -44,6 +44,10 @@ namespace HybridCLR.Editor.AssemblyShadow
             else ShadowSourcePins.RequireCompatible(baseline.sourcePins, receipt.sourcePins);
             ShadowHash.Require(receipt.target == baseline.target && receipt.architecture == baseline.architecture && receipt.unityVersion == baseline.unityVersion, "CompileTargetMismatch", request.currentCompileSnapshot);
             string baselineRoot = Path.GetDirectoryName(request.baselineManifestPath);
+            ShadowHash.Require(analysisOnly || (!File.Exists(Path.Combine(baselineRoot, "workflow-identity.json")) &&
+                !Directory.Exists(Path.Combine(baselineRoot, "Inventory")) &&
+                !File.Exists(Path.Combine(baselineRoot, "Native/GameAssembly.dylib"))),
+                "DeliveryRequired", "Use the development admission workflow for an inventoried Player.");
             var frozenResources = ShadowResourceBaseline.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.resourceBaselinePath), request.target, request.architecture);
             ShadowHash.Require(ShadowHash.File(Path.Combine(frozenResources.Root, ShadowResourceBaseline.ReceiptName)) == baseline.resourceBuildReceiptHash,
                 "BaselineResourceReceiptMismatch", "Frozen resource build receipt changed.");

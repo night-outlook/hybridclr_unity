@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using HybridCLR.Editor.Commands;
+using UnityEditor;
+using UnityEngine;
+
+namespace HybridCLR.Editor.AssemblyShadow
+{
+    // Candidate packages have no receipt. Only a second Editor process can promote a verified copy.
+    public static class ShadowDelivery
+    {
+        [Serializable]
+        sealed class FileEntry
+        {
+            public string path, sha256;
+            public long size;
+        }
+
+        [Serializable]
+        sealed class Manifest
+        {
+            public int schemaVersion = 1;
+            public string scope = "UnsignedDevelopmentOnly";
+            public bool runtimeFinalizationRequired = true;
+            public string patchId, baselineBuildId, baselineSha256, nativeSha256, snapshotHash;
+            public string layoutSha256, capacitySha256, demandHash, genericHash, resourceReceiptSha256;
+            public string[] changedRoots, loadOrder, affectedBundles;
+            public ShadowWorkflowIdentity identity;
+            public FileEntry[] files;
+        }
+
+        [Serializable]
+        sealed class Receipt
+        {
+            public int schemaVersion = 1;
+            public string scope = "UnsignedDevelopmentOnly";
+            public string manifestSha256, contentSha256;
+            public int preparedBy, verifiedBy;
+        }
+
+        [MenuItem("HybridCLR/Assembly Shadow/Prepare Unsigned Candidate", false, 506)]
+        public static void Prepare() { Execute(false); }
+
+        [MenuItem("HybridCLR/Assembly Shadow/Reopen Development Candidate", false, 507)]
+        public static void Reopen() { Execute(true); }
+
+        static void Execute(bool reopen)
+        {
+            using (ShadowWorkflowInputs.Acquire())
+            {
+                var settings = AssemblyShadowSettings.Instance;
+                ShadowHash.Require(settings.enableAssemblyShadow, "FeatureDisabled", "Enable Shadow.");
+                AssemblyShadowSettingsUtil.ValidateSettingsOrThrow(settings);
+                var target = EditorUserBuildSettings.activeBuildTarget;
+                var id = AssemblyShadowBuildCommands.WorkflowArgument("-shadowPatchId", settings.patchId);
+                var root = Path.Combine(settings.patchOutputRoot, target.ToString());
+                var analysis = ShadowWorkflow.Output(root, id);
+                var baseline = AssemblyShadowBuildCommands.WorkflowArgument("-shadowBaselineManifest",
+                    string.IsNullOrEmpty(settings.baselineManifestPath) ? ShadowBuildSession.Load().baselineManifestPath : settings.baselineManifestPath);
+                string candidate = ShadowWorkflow.Output(Path.Combine(root, "Candidates"), id);
+                string destination = reopen ? ShadowWorkflow.Output(Path.Combine(root, "Development"), id) : candidate;
+                int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                string staging = ShadowArtifactWriter.Begin(destination);
+                string payload = Path.Combine(staging, "Content");
+                Directory.CreateDirectory(payload);
+                string session = "ShadowPrepared." + ShadowHash.Text(candidate);
+                Receipt verified = null;
+                string tree = ShadowWorkflowInputs.Tree(analysis);
+                string original = ShadowWorkflowInputs.Tree(Path.GetDirectoryName(Path.GetFullPath(baseline)));
+                string inputs = ShadowWorkflowInputs.Sources();
+                var manifest = Derive(analysis, id, baseline, target, settings, inputs, staging, payload);
+                ShadowArtifactWriter.Json(payload, "deployment.json", manifest);
+                string content = ShadowWorkflowInputs.Tree(payload);
+                string digest = ShadowHash.File(Path.Combine(payload, "deployment.json"));
+                if (!reopen)
+                {
+                    SessionState.SetBool(session, true);
+                    ShadowArtifactWriter.Json(staging, "candidate.json", new Receipt {
+                        preparedBy = pid, manifestSha256 = digest, contentSha256 = content });
+                }
+                else
+                {
+                    ShadowWorkflowInputs.Tree(candidate);
+                    ShadowHash.Require(!SessionState.GetBool(session, false) &&
+                        Directory.GetFileSystemEntries(candidate).Length == 2, "DeliveryCandidate", id);
+                    string pending = Path.Combine(candidate, "candidate.json");
+                    var record = JsonUtility.FromJson<Receipt>(File.ReadAllText(pending));
+                    ShadowHash.Require(record != null && record.preparedBy > 0 && record.preparedBy != pid &&
+                        record.verifiedBy == 0 && record.schemaVersion == 1 && record.scope == "UnsignedDevelopmentOnly" &&
+                        record.manifestSha256 == digest && record.contentSha256 == content &&
+                        File.ReadAllText(pending) == JsonUtility.ToJson(record, true) &&
+                        !File.Exists(Path.Combine(candidate, "development-ready.json")) &&
+                        ShadowWorkflowInputs.Tree(Path.Combine(candidate, "Content")) == content,
+                        "DeliveryReopen", "Fresh process and exact complete package required.");
+                    record.verifiedBy = pid;
+                    verified = record;
+                }
+                ShadowHash.Require(tree == ShadowWorkflowInputs.Tree(analysis) &&
+                    original == ShadowWorkflowInputs.Tree(Path.GetDirectoryName(Path.GetFullPath(baseline))) &&
+                    inputs == ShadowWorkflowInputs.Sources() && content == ShadowWorkflowInputs.Tree(payload),
+                    "DeliveryDrift", id);
+                ShadowWorkflow.RejectLinks(destination);
+                if (verified != null)
+                    ShadowArtifactWriter.Json(staging, "development-ready.json", verified);
+                Directory.Move(staging, destination);
+                Debug.Log("[AssemblyShadow] " + (reopen ? "Unsigned development readback " : "Pending candidate ") + digest);
+            }
+        }
+
+        static void Add(List<FileEntry> entries, string source, string root, string path, string hash)
+        {
+            ShadowWorkflow.RejectLinks(source);
+            ShadowHash.Require(!entries.Any(e => string.Equals(e.path, path, StringComparison.OrdinalIgnoreCase)),
+                "DeliveryCollision", path);
+            ShadowArtifactWriter.CopyVerified(source, root, path, hash);
+            entries.Add(new FileEntry { path = path, sha256 = hash, size = new FileInfo(source).Length });
+        }
+
+        static Manifest Derive(string analysis, string id, string baselinePath, BuildTarget target,
+            AssemblyShadowSettings settings, string inputs, string staging, string payload)
+        {
+            var summary = ShadowArtifactWriter.ReadVerifiedManifest<ShadowWorkflow.Analysis>(Path.Combine(analysis, "analysis.json"));
+            string baselineRoot = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
+            string arch = settings.architecture;
+            ShadowWorkflow.RejectLinks(baselinePath);
+            ShadowWorkflow.RejectLinks(settings.sourcePinFile);
+            ShadowHash.Require(Path.GetFullPath(settings.sourcePinFile) == Path.GetFullPath("ProjectSettings/AssemblyShadowSourcePins.json"),
+                "WorkflowPins", settings.sourcePinFile);
+            var pins = ShadowSourcePins.Read(settings.sourcePinFile, target, arch);
+            var baseline = ShadowArtifactWriter.ReadVerifiedManifest<ShadowBaselineManifest>(baselinePath);
+            ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
+            ShadowHash.Require(summary.schemaVersion == 1 && summary.disposition == "NotDeployable" &&
+                summary.inputTreeSha256 == inputs && summary.baselineSha256 == ShadowHash.File(baselinePath) &&
+                baseline.playerInputSnapshot == "PlayerInputs" && baseline.resourceBaselinePath == "ResourceInputs",
+                "DeliveryInputs", id);
+            string linked = Path.Combine(baselineRoot, "PlayerInputs");
+            var player = AssemblySnapshot.ReadAndVerify(linked, true);
+            ShadowWorkflowFacade.Verify(linked, player);
+            string inventory = Path.Combine(baselineRoot, "Inventory");
+            var installed = ShadowWorkflowGeneration.Read(inventory, target, arch);
+            ShadowWorkflowGeneration.RequireLinked(installed, player, Path.Combine(baselineRoot, "Native/GameAssembly.dylib"));
+            var original = ShadowWorkflowIdentity.FromVerified(baseline, baseline.sourcePins, player, installed,
+                summary.baselineSha256, player.snapshotHash, ShadowHash.Text(player.nativeLibrarySha256 +
+                    File.ReadAllText(Path.Combine(baselineRoot, "workflow-source.sha256"))));
+            ShadowHash.Require(JsonUtility.ToJson(original, true) == File.ReadAllText(Path.Combine(baselineRoot, "workflow-identity.json")),
+                "DeliveryBaseline", id);
+            bool resources = Directory.Exists(Path.Combine(analysis, "ResourceTarget"));
+            string snapshot = Path.Combine(analysis, resources ? "ResourceTarget/CompilerInputs" : "Compile/Snapshot");
+            var captured = AssemblySnapshot.ReadAndVerify(snapshot, false);
+            ShadowSourcePins.RequireSameBuildSources(captured.sourcePins, pins);
+            ShadowCompilerModeEvidence.ReadAndVerify(snapshot, summary.development);
+            ShadowHash.Require(captured.snapshotHash == summary.snapshotHash && summary.development == installed.Development &&
+                ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)) == summary.compilerModeSha256,
+                "DeliveryCompile", id);
+            var policy = AssemblyShadowSettingsUtil.CreatePolicyConfiguration(target);
+            string work = staging + ".evidence";
+            var output = Path.Combine(work, "Analysis");
+            var patch = ShadowPatchManifestBuilder.Analyze(new ShadowPatchBuildRequest {
+                baselineManifestPath = baselinePath, outputDirectory = output, currentCompileSnapshot = snapshot,
+                target = target, architecture = arch, sourcePins = pins, policy = policy, patchId = id,
+                dllOnly = !resources, includePdb = settings.includePdbInDevelopmentPatch
+            });
+            var capacity = patch.metadataCapacityReport2;
+            ShadowHash.Require(capacity != null && capacity.admissionAccepted && capacity.fitsPreliminary &&
+                capacity.runtimeFinalizationRequired && !capacity.finalPageFitKnown &&
+                patch.baselineManifestSha256 == summary.baselineSha256 && patch.compileSnapshotHash == summary.snapshotHash &&
+                patch.closure.Length != 0 && patch.closure.Length == patch.loadOrder.Length &&
+                ShadowHash.File(Path.Combine(output, "patch-analysis.json")) == summary.patchSha256 &&
+                ShadowWorkflowInputs.Tree(Path.Combine(analysis, "Analysis")) == ShadowWorkflowInputs.Tree(output),
+                "DeliveryReanalysis", id);
+
+            // Recompute demand in this process. Never accept an edited inventory as a proof of coverage.
+            string request = Path.Combine(work, "Demand");
+            var demand = ShadowWorkflowGeneration.Generate(request, snapshot, policy, patch.changedRoots,
+                Path.Combine(linked, ShadowLinkedPlayerEvidence.DirectoryName, "Assemblies"), summary.development);
+            var generic = ShadowWorkflowGeneration.Generic(request, target, arch);
+            var plan = ShadowGenerationPlan.ReadAndVerify(Path.Combine(request, "Plan"), target, arch);
+            ShadowHash.Require(plan.LoadOrder.Select(AssemblyIdentityUtil.CanonicalName).SequenceEqual(
+                patch.loadOrder.Select(AssemblyIdentityUtil.CanonicalName)) && plan.Receipt.snapshotHash == captured.snapshotHash,
+                "DeliveryOrder", id);
+            var claimed = Path.Combine(analysis, "Demand");
+            var oldDemand = ShadowWorkflowGeneration.Read(claimed, target, arch);
+            var oldGeneric = ShadowWorkflowGeneration.Generic(claimed, target, arch);
+            ShadowHash.Require(summary.demandOutputHash == oldDemand.OutputHash && summary.genericDemandHash == oldGeneric.OutputHash &&
+                demand.OutputSha256 == oldDemand.OutputSha256 && generic.OutputSha256 == oldGeneric.OutputSha256,
+                "DeliveryDemand", id);
+            ShadowGenerationOutput.RequireCoverage(installed, demand);
+            var needs = demand.Receipt;
+            ShadowHash.Require(needs.calli.Length == 0 && needs.nativeCallSignatures.Length == 0,
+                "DeliveryUnsupported", "Native pointer dispatch is outside the supported development profile.");
+            var types = generic.Receipt;
+            var available = ShadowWorkflowGeneration.Generic(inventory, target, arch).Receipt;
+            ShadowHash.Require(!types.aotTypes.Except(available.aotTypes).Any() &&
+                !types.aotMethods.Except(available.aotMethods).Any() &&
+                !types.emittedAssemblyNames.Except(available.emittedAssemblyNames).Any(),
+                "DeliveryGenericDemand", "Additional AOT generic support requires a new Player.");
+            // A generated list is not proof of native instantiations. Until a supplemental
+            // metadata receipt exists, reject demands requiring that route.
+            ShadowHash.Require(types.emittedAssemblyNames.Length == 0, "DeliverySupplementalMetadata",
+                "Missing verified supplemental metadata for " + string.Join(", ", types.emittedAssemblyNames));
+
+            var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, summary.baselineSha256,
+                captured.snapshotHash, ShadowHash.Text(summary.patchSha256 + summary.compilerModeSha256 + inputs +
+                    summary.demandOutputHash + summary.genericDemandHash));
+            ShadowWorkflowIdentity.Transition(original, identity);
+            string evidence = Path.Combine(analysis, "workflow-identity.json");
+            ShadowHash.Require(summary.workflowIdentitySha256 == ShadowHash.File(evidence) &&
+                JsonUtility.ToJson(identity, true) == File.ReadAllText(evidence), "DeliveryIdentity", id);
+            var files = new List<FileEntry>();
+            foreach (string name in patch.loadOrder)
+            {
+                var entry = patch.closure.Single(x => x.name == name);
+                string file = Path.GetFileName(ShadowWorkflow.Output(payload, name + ".dll"));
+                ShadowHash.Require(entry.dll == "DLLs/" + file, "DeliveryFile", name);
+                Add(files, Path.Combine(output, entry.dll), payload, entry.dll, entry.sha256);
+            }
+            string receipt = Resources(analysis, baselineRoot, target, arch, baseline, patch, files, payload);
+            return new Manifest { patchId = id, baselineBuildId = baseline.baselineBuildId,
+                baselineSha256 = summary.baselineSha256, nativeSha256 = player.nativeLibrarySha256,
+                snapshotHash = captured.snapshotHash, identity = identity, changedRoots = patch.changedRoots,
+                loadOrder = patch.loadOrder, affectedBundles = patch.resourceBundlesRequired, files = files.ToArray(),
+                layoutSha256 = ShadowHash.File(Path.Combine(output, NativeLayoutAdmissionSnapshot.ReportName)),
+                capacitySha256 = ShadowHash.Text(JsonUtility.ToJson(capacity)), demandHash = summary.demandOutputHash,
+                genericHash = summary.genericDemandHash, resourceReceiptSha256 = receipt };
+        }
+
+        static string Resources(string analysis, string baselineRoot, BuildTarget target, string architecture,
+            ShadowBaselineManifest baseline, ShadowPatchManifest patch, List<FileEntry> files, string payload)
+        {
+            var previous = ShadowResourceBaseline.ReadAndVerify(Path.Combine(baselineRoot, "ResourceInputs"), target, architecture);
+            var receipt = previous.Receipt;
+            ShadowHash.Require(ShadowHash.File(Path.Combine(previous.Root, ShadowResourceBaseline.ReceiptName)) ==
+                baseline.resourceBuildReceiptHash && receipt.resourceAbiHash == baseline.resourceAbiHash &&
+                receipt.bundles.Length == baseline.bundles.Length && baseline.bundles.All(x =>
+                    receipt.bundles.Count(y => x.name == y.name && x.sha256 == y.sha256) == 1), "DeliveryCatalog", patch.patchId);
+            var affected = new HashSet<string>(patch.resourceBundlesRequired, StringComparer.Ordinal);
+            if (patch.dllOnly)
+            {
+                ShadowHash.Require(affected.Count == 0 && patch.resourceAbiHash == baseline.resourceAbiHash &&
+                    !Directory.Exists(Path.Combine(analysis, "ResourceTarget")), "DeliveryResources", patch.patchId);
+                return baseline.resourceBuildReceiptHash;
+            }
+            var current = ShadowResourceBaseline.ReadAndVerify(Path.Combine(analysis, "ResourceTarget"), target, architecture);
+            var replacement = current.Receipt;
+            ShadowHash.Require(!replacement.compilerSnapshotIsPlayer && replacement.compilerSnapshotHash == patch.compileSnapshotHash &&
+                replacement.resourceAbiHash == patch.resourceAbiHash && !current.Index.hasUnknown &&
+                replacement.bundles.Length == receipt.bundles.Length && affected.IsSubsetOf(receipt.bundles.Select(x => x.name)),
+                "DeliveryResources", "Expected complete snapshot-paired catalog and resource ABI.");
+            foreach (var old in receipt.bundles)
+            {
+                var entry = replacement.bundles.Single(b => b.name == old.name);
+                if (!affected.Contains(entry.name))
+                {
+                    ShadowHash.Require(entry.sha256 == old.sha256, "DeliveryBundleDrift", old.name);
+                    continue;
+                }
+                string name = Path.GetFileName(ShadowWorkflow.Output(payload, entry.name));
+                Add(files, Path.Combine(current.Root, replacement.bundleDirectory, name), payload, "Bundles/" + name, entry.sha256);
+            }
+            return ShadowHash.File(Path.Combine(current.Root, ShadowResourceBaseline.ReceiptName));
+        }
+    }
+}

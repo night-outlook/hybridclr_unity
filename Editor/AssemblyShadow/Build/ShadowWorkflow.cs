@@ -33,7 +33,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         }
 
         [Serializable]
-        private sealed class Analysis
+        internal sealed class Analysis
         {
             public int schemaVersion = 1;
             public string disposition = "NotDeployable";
