@@ -44,7 +44,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         // This operation never writes a deployment receipt.
         public static string CompileAndAnalyze(string destinationRoot, string patchId, string baselinePath,
             string pinsPath, BuildTarget target, string architecture, ShadowPolicyConfiguration policy,
-            string[] defines, bool dllOnly, bool includePdb)
+            string[] defines, bool dllOnly, bool includePdb, bool development)
         {
             string destination = Output(destinationRoot, patchId);
             RejectLinks(baselinePath);
@@ -55,11 +55,11 @@ namespace HybridCLR.Editor.AssemblyShadow
             var baseline = ShadowArtifactWriter.ReadVerifiedManifest<ShadowBaselineManifest>(baselinePath);
             ShadowSourcePins.RequireCompatible(baseline.sourcePins, pins);
             string staging = ShadowArtifactWriter.Begin(destination);
-            string snapshot = AssemblySnapshot.Compile(Path.Combine(staging, "Compile"), target, architecture, pins, policy, defines);
+            string snapshot = AssemblySnapshot.CompileWithOptions(Path.Combine(staging, "Compile"), target, architecture, pins, policy, defines, development);
             var captured = AssemblySnapshot.ReadAndVerify(snapshot, false);
             ShadowSourcePins.RequireSameBuildSources(captured.sourcePins, pins);
             string output = Path.Combine(staging, "Analysis");
-            var patch = ShadowPatchManifestBuilder.Build(new ShadowPatchBuildRequest {
+            var patch = ShadowPatchManifestBuilder.Analyze(new ShadowPatchBuildRequest {
                 baselineManifestPath = baselinePath, outputDirectory = output, currentCompileSnapshot = snapshot,
                 target = target, architecture = architecture, sourcePins = pins, policy = policy,
                 patchId = patchId, dllOnly = dllOnly, includePdb = includePdb
@@ -77,7 +77,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             }
             ShadowArtifactWriter.Json(staging, "analysis.json", new Analysis {
                 baselineSha256 = baselineHash, snapshotHash = captured.snapshotHash,
-                patchSha256 = ShadowHash.File(Path.Combine(output, "patch-manifest.json"))
+                patchSha256 = ShadowHash.File(Path.Combine(output, "patch-analysis.json"))
             });
             RejectLinks(destination);
             ShadowArtifactWriter.Finish(staging, destination, "analysis.json");

@@ -18,7 +18,19 @@ namespace HybridCLR.Editor.AssemblyShadow
             return (ShadowPatchManifestV2)BuildCore(request, warmup);
         }
 
-        private static object BuildCore(ShadowPatchBuildRequest request, ShadowWarmupPlan warmup)
+        [Serializable]
+        private sealed class AnalysisReport
+        {
+            public string disposition = "NotDeployable";
+            public ShadowPatchManifest analysis;
+        }
+
+        internal static ShadowPatchManifest Analyze(ShadowPatchBuildRequest request)
+        {
+            return (ShadowPatchManifest)BuildCore(request, null, true);
+        }
+
+        private static object BuildCore(ShadowPatchBuildRequest request, ShadowWarmupPlan warmup, bool analysisOnly = false)
         {
             ShadowHash.Require(request != null && request.policy != null && !string.IsNullOrWhiteSpace(request.patchId), "InvalidPatchRequest", "Patch ID and policy are required.");
             var baseline = ShadowArtifactWriter.ReadVerifiedManifest<ShadowBaselineManifest>(request.baselineManifestPath);
@@ -152,7 +164,9 @@ namespace HybridCLR.Editor.AssemblyShadow
                     metadataEncodingProfile2 = profile, metadataCapacityReport2 = capacity,
                 };
                 object wireManifest = SelectWireManifest(manifest, verifiedWarmup);
-                ShadowArtifactWriter.Json(temporary, "patch-manifest.json", wireManifest);
+                string nameOnDisk = analysisOnly ? "patch-analysis.json" : "patch-manifest.json";
+                if (analysisOnly) ShadowArtifactWriter.Json(temporary, nameOnDisk, new AnalysisReport { analysis = manifest });
+                else ShadowArtifactWriter.Json(temporary, nameOnDisk, wireManifest);
                 // Versioned diagnostic sidecar; no unversioned additions to the
                 // strict legacy wire manifest, and no runtime trust in this file.
                 ShadowArtifactWriter.Json(temporary, NativeLayoutAdmissionSnapshot.ReportName, nativeLayout);
@@ -160,7 +174,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 ShadowArtifactWriter.Json(temporary, "resource-abi-diff.json", diff);
                 ShadowArtifactWriter.Json(temporary, "compile-snapshot-receipt.json", receipt);
                 ShadowReflectionBindingEvidence.Copy(request.currentCompileSnapshot, temporary, receipt);
-                ShadowArtifactWriter.Finish(temporary, request.outputDirectory, "patch-manifest.json");
+                ShadowArtifactWriter.Finish(temporary, request.outputDirectory, nameOnDisk);
                 return wireManifest;
             }
         }

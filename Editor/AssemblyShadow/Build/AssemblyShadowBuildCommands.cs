@@ -87,15 +87,34 @@ namespace HybridCLR.Editor.AssemblyShadow
         {
             var settings = RequireSettings();
             var target = EditorUserBuildSettings.activeBuildTarget;
-            string define = Argument("-shadowDefine", "");
+            string define = WorkflowArgument("-shadowDefine", "");
             string baseline = string.IsNullOrEmpty(settings.baselineManifestPath)
                 ? ShadowBuildSession.Load().baselineManifestPath : settings.baselineManifestPath;
             string result = ShadowWorkflow.CompileAndAnalyze(Path.Combine(settings.patchOutputRoot, target.ToString()),
-                Argument("-shadowPatchId", settings.patchId), Argument("-shadowBaselineManifest", baseline),
+                WorkflowArgument("-shadowPatchId", settings.patchId), WorkflowArgument("-shadowBaselineManifest", baseline),
                 settings.sourcePinFile, target, settings.architecture, AssemblyShadowSettingsUtil.CreatePolicyConfiguration(target),
                 string.IsNullOrWhiteSpace(define) ? new string[0] : new[] { define },
-                Argument("-shadowAllowResourceRebuild", "false") != "true", settings.includePdbInDevelopmentPatch);
+                !WorkflowBoolean("-shadowAllowResourceRebuild", false), settings.includePdbInDevelopmentPatch,
+                WorkflowBoolean("-shadowDevelopment", EditorUserBuildSettings.development));
             Debug.Log("[AssemblyShadow] Analysis only (NotDeployable): " + result);
+        }
+
+        private static bool WorkflowBoolean(string name, bool fallback)
+        {
+            var value = WorkflowArgument(name, fallback ? "true" : "false");
+            ShadowHash.Require(value == "true" || value == "false", "WorkflowBoolean", name);
+            return value == "true";
+        }
+
+        private static string WorkflowArgument(string name, string fallback)
+        {
+            var args = Environment.GetCommandLineArgs();
+            var index = Array.IndexOf(args, name);
+            if (index < 0) return fallback;
+            ShadowHash.Require(Array.LastIndexOf(args, name) == index && index + 1 < args.Length &&
+                !string.IsNullOrWhiteSpace(args[index + 1]) && !args[index + 1].StartsWith("-", StringComparison.Ordinal),
+                "WorkflowArgument", name);
+            return args[index + 1];
         }
 
         private static AssemblyShadowSettings RequireSettings()

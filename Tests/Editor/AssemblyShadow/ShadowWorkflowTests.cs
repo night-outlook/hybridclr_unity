@@ -18,6 +18,11 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
             var b = new ShadowBaselineManifest {
                 unityVersion = p.unityVersion, target = p.target, architecture = p.architecture,
                 sourcePins = p, runtimeAbiHash = p.RuntimeAbiHash(), nativeLibrarySha256 = H('a'), playerBuildGuid = "player",
+                nativeBudgetCapabilityVersion = MetadataCapacityProfile2.BudgetCapabilityVersion,
+                metadataCapacityReport2 = new MetadataCapacityProfile2PreliminaryReport {
+                    nativeSourceRevision = p.hybridclr.revision, nativeCodecHeaderSha256 = H('b'),
+                    fitsPreliminary = true, runtimeFinalizationRequired = true
+                },
                 metadataEncodingProfile2 = new MetadataEncodingProfile2 {
                     nativeSourceRevision = p.hybridclr.revision, nativeCodecHeaderSha256 = H('b')
                 }
@@ -26,7 +31,7 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
         }
 
         [Test]
-        public void ToolingOnlyNeedsDirectionalApprovalAndKeepsLegacyStrict()
+        public void ToolingChangeIsDirectionalAndCannotSelfApprove()
         {
             var before = Make('c');
             var after = Make('e');
@@ -35,12 +40,11 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
             Assert.AreNotEqual(before.toolchainProvenanceId, after.toolchainProvenanceId);
             Assert.AreNotEqual(before.buildEvidenceId, after.buildEvidenceId);
             Assert.Throws<ShadowBuildException>(() => ShadowSourcePins.RequireCompatible(Pins('c'), Pins('e')));
-            Assert.Throws<ShadowBuildException>(() => ShadowWorkflowIdentity.RequireCompatible(before, after, null));
-            var approval = ShadowWorkflowIdentity.Transition(before, after);
-            ShadowWorkflowIdentity.RequireCompatible(before, after, approval);
-            Assert.Throws<ShadowBuildException>(() => ShadowWorkflowIdentity.RequireCompatible(after, before, approval));
+            Assert.AreNotEqual(ShadowWorkflowIdentity.Transition(before, after), ShadowWorkflowIdentity.Transition(after, before));
+            Assert.Throws<ShadowBuildException>(() => ShadowWorkflowIdentity.RequireSameToolchain(before, after));
+            ShadowWorkflowIdentity.RequireSameToolchain(before, Make('c'));
             foreach (var changed in new[] { Make('e', api:'a'), Make('e', bridge:'b'), Make('e', inventory:'c') })
-                Assert.Throws<ShadowBuildException>(() => ShadowWorkflowIdentity.RequireCompatible(before, changed, approval));
+                Assert.Throws<ShadowBuildException>(() => ShadowWorkflowIdentity.Transition(before, changed));
         }
 
         [TestCase("..")]

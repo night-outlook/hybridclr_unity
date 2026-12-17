@@ -1,8 +1,6 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using UnityEngine;
 
 namespace HybridCLR.Editor.AssemblyShadow
 {
@@ -41,6 +39,21 @@ namespace HybridCLR.Editor.AssemblyShadow
                 baseline.sourcePins != null && baseline.sourcePins.schemaVersion == 1 && tools != null && tools.schemaVersion == 1,
                 "ContractSchema", "Expected verified profile 2 baseline and explicit v1 sources.");
             var installed = baseline.sourcePins;
+            var profile = baseline.metadataEncodingProfile2;
+            var report = baseline.metadataCapacityReport2;
+            Pin(installed.hybridclrUnity);
+            Pin(installed.il2cppPlus);
+            Pin(installed.hybridclr);
+            Pin(tools.hybridclrUnity);
+            ShadowHash.Require(report != null && report.schemaVersion == 2 &&
+                baseline.nativeBudgetCapabilityVersion == MetadataCapacityProfile2.BudgetCapabilityVersion &&
+                report.nativeBudgetCapabilityVersion == baseline.nativeBudgetCapabilityVersion &&
+                report.profileVersion == profile.profileVersion && report.fitsPreliminary &&
+                report.runtimeFinalizationRequired && !report.finalPageFitKnown &&
+                profile.nativeSourceRevision == installed.hybridclr.revision &&
+                report.nativeSourceRevision == profile.nativeSourceRevision &&
+                report.nativeCodecHeaderSha256 == profile.nativeCodecHeaderSha256,
+                "ContractEncoding", "Missing or inconsistent native encoding report.");
             ShadowHash.Require(baseline.unityVersion == installed.unityVersion && baseline.target == installed.target &&
                 baseline.architecture == installed.architecture && baseline.runtimeAbiHash == installed.RuntimeAbiHash() &&
                 installed.unityVersion == tools.unityVersion && installed.target == tools.target &&
@@ -48,7 +61,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 Pin(installed.il2cppPlus) == Pin(tools.il2cppPlus) && installed.hybridclrUnity.url == tools.hybridclrUnity.url,
                 "ContractTarget", "Incompatible installed runtime or source origin.");
             var runtime = Digest("runtime", baseline.unityVersion, baseline.target, baseline.architecture,
-                Pin(installed.hybridclr), Pin(installed.il2cppPlus), JsonUtility.ToJson(baseline.metadataEncodingProfile2),
+                Pin(installed.hybridclr), Pin(installed.il2cppPlus), profile.codecId, Hash(profile.nativeCodecHeaderSha256),
                 Hash(baseline.nativeLibrarySha256), Hash(managedApiHash), Hash(generatedAbiHash));
             var capability = Digest("native", runtime, baseline.playerBuildGuid, Hash(inventoryHash));
             var provenance = Digest("tools", Pin(tools.hybridclrUnity), Pin(tools.demo), Pin(tools.hybridclr),
@@ -60,13 +73,12 @@ namespace HybridCLR.Editor.AssemblyShadow
             };
         }
 
-        // Explicit directional compatibility. Never infer approval from a matching native digest alone.
-        public static void RequireCompatible(ShadowWorkflowIdentity installed, ShadowWorkflowIdentity candidate,
-            string approvedTransition)
+        // A transition identifies two endpoints for review. It confers no permission.
+        public static void RequireSameToolchain(ShadowWorkflowIdentity installed, ShadowWorkflowIdentity candidate)
         {
-            string transition = Transition(installed, candidate);
-            ShadowHash.Require(installed.toolchainProvenanceId == candidate.toolchainProvenanceId ||
-                transition == approvedTransition, "ToolchainTransition", "Unverified toolchain change.");
+            Transition(installed, candidate);
+            ShadowHash.Require(installed.toolchainProvenanceId == candidate.toolchainProvenanceId,
+                "ToolchainTransition", "Cross-toolchain usage requires a verified compatibility rule.");
         }
 
         public static string Transition(ShadowWorkflowIdentity installed, ShadowWorkflowIdentity candidate)

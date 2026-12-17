@@ -162,6 +162,35 @@ namespace HybridCLR.Editor.Installer
             }
         }
 
+        // Recompute the inventory from clean git inputs. A receipt alone cannot prove installation.
+        internal static string VerifyWorkflowInstallation()
+        {
+            var pins = ReadPins();
+            ValidateProjectIdentity(pins);
+            var repos = GetRepositories(pins);
+            var runtime = ResolveRepository("hybridclr", repos.hybridclr, true);
+            var package = ResolveRepository("hybridclrUnity", repos.hybridclrUnity, true);
+            var native = ResolveRepository("il2cppPlus", repos.il2cppPlus, true);
+            ValidatePackageSource(package);
+            var expected = BuildSourceHashes(runtime, native);
+            var root = Path.Combine(SettingsUtil.LocalIl2CppDir, "libil2cpp");
+            var path = Path.Combine(root, ReceiptFileName);
+            var receipt = JsonUtility.FromJson<InstallReceipt>(File.ReadAllText(path));
+            if (receipt == null || receipt.schemaVersion != SchemaVersion || receipt.installMode != "PinnedLocal" ||
+                receipt.unityVersion != Application.unityVersion || receipt.target != pins.target ||
+                receipt.packageVersion != ReadPackageVersion() || receipt.packageRevision != package.currentRevision ||
+                receipt.defaultShadowMacro != 0 || receipt.receiptFile != ReceiptFileName ||
+                receipt.sourceFileHashes == null || receipt.generatedFileExclusions == null ||
+                !receipt.generatedFileExclusions.SequenceEqual(s_generatedFileExclusions) ||
+                JsonUtility.ToJson(receipt.repositories) != JsonUtility.ToJson(repos) ||
+                !receipt.sourceFileHashes.Select(x => JsonUtility.ToJson(x)).SequenceEqual(expected.Select(x => JsonUtility.ToJson(x))))
+                throw new InvalidDataException("Installed source receipt differs from pinned sources.");
+            VerifyInstalledFiles(root, expected);
+            VerifyInstalledSourceHashes(root, expected);
+            VerifyDefaultShadowMacro(root);
+            return Sha256File(path);
+        }
+
         private static SourcePins ReadPins()
         {
             string path = Path.Combine(SettingsUtil.ProjectDir, "ProjectSettings", PinsFileName);
