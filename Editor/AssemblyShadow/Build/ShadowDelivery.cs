@@ -35,12 +35,14 @@ namespace HybridCLR.Editor.AssemblyShadow
             public string patchId, baselineBuildId, baselineSha256, nativeSha256, snapshotHash;
             public string layoutSha256, capacitySha256, demandHash, genericHash, resourceReceiptSha256;
             public string[] changedRoots, loadOrder, affectedBundles, requiredBundles;
-            public bool replaceAllBundles;
+            public bool replaceAllBundles, includeAnalysisPdb;
+            public string symbolPolicy = "AvailableInAnalysisOnly";
             public ShadowWorkflowIdentity identity;
             public FileEntry[] files;
             public CatalogEntry[] catalog;
             public MetadataCapacityProfile2PreliminaryReport capacity;
             public string[] consistentAotMetadata;
+            public MetadataCapacityProfile2Input[] fixedOrdinaryImages;
             public ulong ordinaryBytes, closureBytes, supplementalBytes, combinedBytes, combinedLimit;
             public CoverageReport coverage;
             public string catalogSha256, resourceAbiHash, resourceIndexHash;
@@ -192,21 +194,24 @@ namespace HybridCLR.Editor.AssemblyShadow
             var pins = ShadowSourcePins.Read(settings.sourcePinFile, target, arch);
             var baseline = ShadowArtifactWriter.ReadVerifiedManifest<ShadowBaselineManifest>(baselinePath);
             ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
-            ShadowHash.Require(summary.schemaVersion == 1 && summary.disposition == "NotDeployable" &&
+            ShadowHash.Require(summary.includeAnalysisPdb == settings.includePdbInDevelopmentPatch &&
+                summary.schemaVersion == 1 && summary.disposition == "NotDeployable" &&
                 summary.inputTreeSha256 == inputs && summary.baselineSha256 == ShadowHash.File(baselinePath) &&
                 baseline.playerInputSnapshot == "PlayerInputs" && baseline.resourceBaselinePath == "ResourceInputs",
                 "DeliveryInputs", id);
             string linked = Path.Combine(baselineRoot, "PlayerInputs");
+            CheckFixedFiles(linked, baseline.metadataCapacityReport2.inputs);
             var player = AssemblySnapshot.ReadAndVerify(linked, true);
             ShadowWorkflowFacade.Verify(linked, player);
             ShadowHash.Require(target == BuildTarget.StandaloneOSX && arch == "arm64" && summary.development &&
                 ((BuildOptions)player.playerBuildOptions & BuildOptions.Development) != 0,
                 "DeliveryProfile", "Only macOS arm64 Development Players are supported.");
-            var reservation = ShadowBaselineManifestBuilder.Reservation(linked, player, out var profile);
+            var reservation = ShadowBaselineManifestBuilder.Reservation(linked, player, out var profile, true);
             ShadowHash.Require(reservation.admissionAccepted &&
                 JsonUtility.ToJson(reservation) == JsonUtility.ToJson(baseline.metadataCapacityReport2) &&
                 JsonUtility.ToJson(profile) == JsonUtility.ToJson(baseline.metadataEncodingProfile2),
                 "DeliveryReservation", "Player ordinary metadata reservation or native codec differs.");
+            var ordinary = reservation.inputs;
             string inventory = Path.Combine(baselineRoot, "Inventory");
             var installed = ShadowWorkflowGeneration.Read(inventory, target, arch);
             ShadowWorkflowGeneration.RequireLinked(installed, player, Path.Combine(baselineRoot, "Native/GameAssembly.dylib"));
@@ -252,6 +257,8 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowHash.Require(plan.LoadOrder.Select(AssemblyIdentityUtil.CanonicalName).SequenceEqual(
                 patch.loadOrder.Select(AssemblyIdentityUtil.CanonicalName)) && plan.Receipt.snapshotHash == captured.snapshotHash,
                 "DeliveryOrder", id);
+            RequireOrdinary(ordinary, installed.VerifiedPlan);
+            RequireOrdinary(ordinary, plan);
             var claimed = Path.Combine(analysis, "Demand");
             var oldDemand = ShadowWorkflowGeneration.Read(claimed, target, arch);
             var oldGeneric = oldDemand.PairedGeneric();
@@ -297,7 +304,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             return new Manifest { patchId = id, baselineBuildId = baseline.baselineBuildId,
                 baselineSha256 = summary.baselineSha256, nativeSha256 = player.nativeLibrarySha256,
                 snapshotHash = captured.snapshotHash, identity = identity, changedRoots = patch.changedRoots,
-                ordinaryBytes = reservation.aggregateDllBytes, closureBytes = capacity.aggregateDllBytes,
+                fixedOrdinaryImages = ordinary, ordinaryBytes = reservation.aggregateDllBytes, closureBytes = capacity.aggregateDllBytes,
                 combinedBytes = reservation.aggregateDllBytes + capacity.aggregateDllBytes + supplemental,
                 combinedLimit = MetadataCapacityProfile2.AggregateDllEnvelopeBytes,
                 consistentAotMetadata = providers, supplementalBytes = supplemental, capacity = capacity,
@@ -312,11 +319,33 @@ namespace HybridCLR.Editor.AssemblyShadow
                 catalog = catalog, catalogSha256 = effective.unityCatalogSha256,
                 resourceAbiHash = effective.resourceAbiHash, resourceIndexHash = effective.resourceIndexHash,
                 loadOrder = patch.loadOrder, requiredBundles = patch.resourceBundlesRequired, files = files.ToArray(),
-                replaceAllBundles = summary.replaceAllBundles,
+                includeAnalysisPdb = summary.includeAnalysisPdb, replaceAllBundles = summary.replaceAllBundles,
                 affectedBundles = catalog.Where(x => x.replaced).Select(x => x.name).ToArray(),
                 layoutSha256 = ShadowHash.File(Path.Combine(output, NativeLayoutAdmissionSnapshot.ReportName)),
                 capacitySha256 = ShadowHash.Text(JsonUtility.ToJson(capacity)), demandHash = summary.demandOutputHash,
                 genericHash = summary.genericDemandHash, resourceReceiptSha256 = receipt };
+        }
+
+        internal static void CheckFixedFiles(string linked, MetadataCapacityProfile2Input[] expected)
+        {
+            foreach (var row in expected)
+            {
+                string file = ShadowHash.SafeChild(linked, ShadowReflectionBindingEvidence.FixedImageSnapshotPath(row.sha256));
+                ShadowHash.Require(File.Exists(file), "DeliveryOrdinaryMissing", row.name);
+                ulong length = (ulong)new FileInfo(file).Length;
+                ShadowHash.Require(length <= MetadataCapacityProfile2.MaxDllBytes, "DeliveryOrdinaryCapacity", row.name);
+                ShadowHash.Require(length == row.dllSize && ShadowHash.File(file) == row.sha256,
+                    "DeliveryFixedOrdinary", row.name);
+            }
+        }
+
+        internal static void RequireOrdinary(MetadataCapacityProfile2Input[] expected, VerifiedGenerationPlan plan)
+        {
+            var selected = plan.Receipt.images.Where(x => x.role == "Ordinary").ToArray();
+            ShadowHash.Require(selected.Length == expected.Length && expected.All(row =>
+                selected.Count(x => x.name == row.name && x.sha256 == row.sha256 &&
+                    (ulong)new FileInfo(ShadowHash.SafeChild(plan.Root, x.path)).Length == row.dllSize) == 1),
+                "DeliveryFixedOrdinary", "Fixed runtime images differ from the generation plan.");
         }
 
         internal static void CheckEnvelope(ulong ordinary, ulong closure, ulong supplemental)

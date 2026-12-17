@@ -17,10 +17,8 @@ namespace HybridCLR.Editor.AssemblyShadow
         {
             var receipt = AssemblySnapshot.ReadAndVerify(snapshot, false);
             ShadowCompilerModeEvidence.ReadAndVerify(snapshot, development);
-            var ordinary = SettingsUtil.HotUpdateAssemblyNamesExcludePreserved.Select(name => {
-                var file = receipt.assemblies.Single(x => AssemblyIdentityUtil.CanonicalName(x.name) == AssemblyIdentityUtil.CanonicalName(name));
-                return ShadowHash.SafeChild(snapshot, file.path);
-            }).ToArray();
+            var ordinary = FixedOrdinary(snapshot, receipt, false, SettingsUtil.HotUpdateAssemblyNamesExcludePreserved.ToArray())
+                .Select(x => ShadowHash.SafeChild(snapshot, ShadowReflectionBindingEvidence.FixedImageSnapshotPath(x.sha256))).ToArray();
             var plan = ShadowGenerationPlan.Create(Path.Combine(root, "Plan"), snapshot, policy, roots, ordinary);
             var collisions = Directory.GetFiles(stripped, "*.dll").Select(Path.GetFileNameWithoutExtension)
                 .Select(AssemblyIdentityUtil.CanonicalName).Intersect(plan.SelectedNames.Select(AssemblyIdentityUtil.CanonicalName))
@@ -33,6 +31,25 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowHash.Require(output.PlanHash == plan.PlanHash && plan.Receipt.snapshotHash == receipt.snapshotHash,
                 "WorkflowGeneration", root);
             return output;
+        }
+
+        // This profile admits only immutable guarded loads. Compiler and filtered
+        // modules identify providers, but their bytes are not the runtime images.
+        internal static MetadataCapacityProfile2Input[] FixedOrdinary(string root, AssemblySnapshotReceipt receipt,
+            bool player, string[] names)
+        {
+            var config = ShadowReflectionBindingEvidence.ReadAndVerify(root, receipt, player);
+            var images = ShadowReflectionBindingEvidence.ReadFixedImages(root, config);
+            var rows = images.Select(pair => {
+                using (var module = dnlib.DotNet.ModuleDefMD.Load(pair.Value))
+                    return new MetadataCapacityProfile2Input { name = module.Assembly.Name.String,
+                        dllSize = (ulong)pair.Value.Length, sha256 = ShadowHash.Bytes(pair.Value) };
+            }).ToArray();
+            var keys = names.Select(AssemblyIdentityUtil.CanonicalName).ToArray();
+            ShadowHash.Require(keys.Distinct().Count() == keys.Length && rows.Length == keys.Length &&
+                keys.All(key => rows.Count(row => AssemblyIdentityUtil.CanonicalName(row.name) == key) == 1),
+                "WorkflowFixedOrdinary", "Every ordinary image requires one fixed runtime binding.");
+            return keys.Select(key => rows.Single(row => AssemblyIdentityUtil.CanonicalName(row.name) == key)).ToArray();
         }
 
         internal static ShadowGenerationOutput Read(string root, BuildTarget target, string architecture)

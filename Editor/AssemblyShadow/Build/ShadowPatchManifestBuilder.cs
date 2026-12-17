@@ -30,6 +30,11 @@ namespace HybridCLR.Editor.AssemblyShadow
             return (ShadowPatchManifest)BuildCore(request, null, true);
         }
 
+        // Legacy outputs and analysis may carry optional compiler symbols.
+        // ShadowDelivery always excludes them from development content.
+        internal static bool IncludeSymbols(bool enabled, string capturedPath)
+            => enabled && !string.IsNullOrEmpty(capturedPath);
+
         private static object BuildCore(ShadowPatchBuildRequest request, ShadowWarmupPlan warmup, bool analysisOnly = false)
         {
             ShadowHash.Require(request != null && request.policy != null && !string.IsNullOrWhiteSpace(request.patchId), "InvalidPatchRequest", "Patch ID and policy are required.");
@@ -160,7 +165,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                     var capacityInput = closureInputs.Single(c => AssemblyIdentityUtil.CanonicalName(c.name) == AssemblyIdentityUtil.CanonicalName(name));
                     var entry = new ShadowPatchAssembly { name = descriptor.name, dll = relative, sha256 = input.sha256, dllSize = capacityInput.dllSize, semanticHash = descriptor.semanticHash,
                         mvid = descriptor.mvid, baselineMvid = original.mvid, references = descriptor.references };
-                    if (request.includePdb && !string.IsNullOrEmpty(input.pdbPath))
+                    if (IncludeSymbols(request.includePdb, input.pdbPath))
                     {
                         entry.pdb = "DLLs/" + descriptor.name + ".pdb"; entry.pdbSha256 = input.pdbSha256;
                         ShadowArtifactWriter.CopyVerified(ShadowHash.SafeChild(request.currentCompileSnapshot, input.pdbPath), temporary, entry.pdb, entry.pdbSha256);

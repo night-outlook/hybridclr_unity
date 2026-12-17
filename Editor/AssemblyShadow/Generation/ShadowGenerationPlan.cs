@@ -102,9 +102,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                         ShadowHash.Require(set.Assemblies.TryGetValue(key, out descriptor) && descriptor.classification == AssemblyClassification.NormalHotUpdate &&
                             !descriptor.isBootstrap && !descriptor.isShadowCapable, "GenerationOrdinaryRole", name);
                         ShadowHash.Require(!ordinary.Any(image => AssemblyIdentityUtil.CanonicalName(image.name) == key), "GenerationCollision", name);
-                        ShadowHash.Require(module.Assembly.FullName == set.GetModule(name).Assembly.FullName &&
-                            AssemblySemanticHasher.Compute(module).semanticHash == AssemblySemanticHasher.Compute(set.GetModule(name)).semanticHash,
-                            "GenerationOrdinaryMismatch", name + " does not match the current compiled ordinary hot-update assembly.");
+                        RequireProvider(module, set.GetModule(name), compileSnapshotRoot, source, ShadowHash.File(sourcePath));
                         string relative = "Ordinary/" + name + ".dll";
                         Directory.CreateDirectory(Path.Combine(outputRoot, "Ordinary"));
                         File.WriteAllBytes(ShadowHash.SafeChild(outputRoot, relative), File.ReadAllBytes(sourcePath));
@@ -169,8 +167,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                             descriptor.classification == AssemblyClassification.NormalHotUpdate && !descriptor.isShadowCapable && !descriptor.isBootstrap,
                             "GenerationOrdinaryRole", image.name);
                         using (var module = ModuleDefMD.Load(ShadowHash.SafeChild(root, image.path)))
-                            ShadowHash.Require(module.Assembly.FullName == set.GetModule(key).Assembly.FullName &&
-                                AssemblySemanticHasher.Compute(module).semanticHash == AssemblySemanticHasher.Compute(set.GetModule(key)).semanticHash, "GenerationOrdinaryMismatch", key);
+                            RequireProvider(module, set.GetModule(key), Path.Combine(root, "Snapshot"), snapshot, image.sha256);
                     }
                     else
                     {
@@ -187,6 +184,23 @@ namespace HybridCLR.Editor.AssemblyShadow
             }
             ShadowHash.Require(original == ShadowWorkflowInputs.PlanTree(root), "GenerationTreeChanged", root);
             return new VerifiedGenerationPlan(root, receipt, original);
+        }
+
+        static void RequireProvider(ModuleDefMD image, ModuleDef provider, string root,
+            AssemblySnapshotReceipt snapshot, string hash)
+        {
+            var identity = provider.Assembly.FullName;
+            ShadowHash.Require(image.Assembly.FullName == identity, "GenerationOrdinaryMismatch", identity);
+            string actual = AssemblySemanticHasher.Compute(image).semanticHash;
+            string compiled = AssemblySemanticHasher.Compute(provider).semanticHash;
+            if (actual == compiled) return;
+            // A guarded fixed image may be a different declared compiler variant.
+            var config = ShadowReflectionBindingEvidence.ReadAndVerify(root, snapshot, false);
+            ShadowHash.Require(config != null && config.schemaVersion >= 4 && config.sites.Any(site =>
+                site.kind == "FixedAssemblyBytes" && site.providerAssemblyIdentity == identity &&
+                site.imageSha256 == hash && site.providerSemanticVariants.Any(x => x.semanticHash == actual) &&
+                config.ProviderSemanticHash(site, ShadowCompilerModeEvidence.CompilerMode(root, snapshot)) == compiled),
+                "GenerationOrdinaryMismatch", identity);
         }
 
         private static CompiledAssemblySet LoadSet(string root, ShadowPolicyConfiguration policy)

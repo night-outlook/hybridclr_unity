@@ -37,7 +37,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         {
             public int schemaVersion = 1;
             public string disposition = "NotDeployable";
-            public bool development, dllOnly, replaceAllBundles;
+            public bool development, dllOnly, replaceAllBundles, includeAnalysisPdb;
             public string resourceTreeSha256;
             public string baselineSha256, snapshotHash, patchSha256, compilerModeSha256, workflowIdentitySha256, inputTreeSha256;
             public string demandOutputHash, genericDemandHash;
@@ -151,7 +151,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 "WorkflowDrift", baselineRoot);
             ShadowWorkflowInputs.Tree(staging);
             ShadowArtifactWriter.Json(staging, "analysis.json", new Analysis {
-                development = development, inputTreeSha256 = inputs,
+                development = development, includeAnalysisPdb = includePdb, inputTreeSha256 = inputs,
                 dllOnly = dllOnly, replaceAllBundles = replaceAllBundles, resourceTreeSha256 = resourceTree,
                 demandOutputHash = demand.OutputHash, genericDemandHash = generic.OutputHash,
                 compilerModeSha256 = ShadowHash.File(Path.Combine(snapshot, ShadowCompilerModeEvidence.ReceiptName)),

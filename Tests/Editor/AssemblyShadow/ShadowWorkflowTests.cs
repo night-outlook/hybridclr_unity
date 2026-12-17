@@ -17,6 +17,16 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
             }
         }
 
+        [TestCase(true, "A.pdb", true)]
+        [TestCase(false, "A.pdb", false)]
+        [TestCase(true, null, false)]
+        [TestCase(false, "", false)]
+        public void OnlyAvailableAnalysisSymbolsAreOptional(bool enabled, string path, bool expected)
+        {
+            var method = typeof(ShadowPatchManifestBuilder).GetMethod("IncludeSymbols", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.AreEqual(expected, method.Invoke(null, new object[] { enabled, path }));
+        }
+
         static string H(char c) => new string(c, 64);
         static ShadowRepositoryPin Pin(char c) => new ShadowRepositoryPin { url = "project", revision = new string(c, 40) };
         static ShadowSourcePins Pins(char editor) => new ShadowSourcePins {
