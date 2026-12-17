@@ -57,6 +57,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 target = target, architecture = settings.architecture,
                 sourcePins = ShadowSourcePins.Read(settings.sourcePinFile, target, settings.architecture),
                 policy = AssemblyShadowSettingsUtil.CreatePolicyConfiguration(target),
+                captureCompilerMode = true, developmentBuild = EditorUserBuildSettings.development,
                 resources = JsonUtility.FromJson<ShadowResourceBuildMap>(File.ReadAllText(settings.resourceBuildMapPath)),
             });
             session.Save();

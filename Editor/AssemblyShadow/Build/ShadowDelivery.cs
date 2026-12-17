@@ -114,18 +114,17 @@ namespace HybridCLR.Editor.AssemblyShadow
                     "DeliveryDrift", id);
                 ShadowWorkflow.RejectLinks(destination);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination));
-                try
+                // Only committed content can receive a marker. Interruption before
+                // the final rename leaves an unready directory, never a staged receipt.
+                Directory.Move(staging, destination);
+                if (verified != null)
                 {
-                    if (verified != null)
-                        ShadowArtifactWriter.Json(staging, "development-ready.json", verified);
-                    Directory.Move(staging, destination);
-                }
-                catch
-                {
-                    // A failed move must never leave a valid marker in staging.
-                    if (verified != null && Directory.Exists(staging))
-                        File.Delete(Path.Combine(staging, "development-ready.json"));
-                    throw;
+                    string committed = Path.Combine(destination, "Content");
+                    ShadowHash.Require(content == ShadowWorkflowInputs.Tree(committed),
+                        "DeliveryDrift", committed);
+                    string pending = ".receipt-" + Guid.NewGuid().ToString("N");
+                    ShadowArtifactWriter.Json(destination, pending, verified);
+                    File.Move(Path.Combine(destination, pending), Path.Combine(destination, "development-ready.json"));
                 }
                 Debug.Log("[AssemblyShadow] " + (reopen ? "Unsigned development readback " : "Pending candidate ") + digest);
             }
@@ -322,6 +321,12 @@ namespace HybridCLR.Editor.AssemblyShadow
             finally { bundle.Unload(true); }
         }
 
+        internal static void RequireCompilerPath(ShadowResourceBaselineReceipt receipt)
+        {
+            ShadowHash.Require(receipt.compilerSnapshotPath == "CompilerInputs" && !receipt.compilerSnapshotIsPlayer,
+                "DeliveryCompilerPath", "Resource and patch code must use the same compiler receipt.");
+        }
+
         static string Resources(string analysis, string baselineRoot, BuildTarget target, string architecture,
             ShadowBaselineManifest baseline, ShadowPatchManifest patch, List<FileEntry> files, string payload,
             out CatalogEntry[] catalog, out ShadowResourceBaselineReceipt effective)
@@ -343,6 +348,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             }
             var current = ShadowResourceBaseline.ReadAndVerify(Path.Combine(analysis, "ResourceTarget"), target, architecture);
             var replacement = current.Receipt;
+            RequireCompilerPath(replacement);
             ShadowHash.Require(!replacement.compilerSnapshotIsPlayer && replacement.compilerSnapshotHash == patch.compileSnapshotHash &&
                 replacement.resourceAbiHash == patch.resourceAbiHash && !current.Index.hasUnknown &&
                 replacement.bundles.Length == receipt.bundles.Length && affected.IsSubsetOf(receipt.bundles.Select(x => x.name)),

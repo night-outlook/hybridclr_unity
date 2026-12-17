@@ -98,6 +98,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                         File.ReadAllText(settings.resourceBuildMapPath))
                 });
                 var resources = ShadowResourceBaseline.ReadAndVerify(root, target, architecture);
+                ShadowDelivery.RequireCompilerPath(resources.Receipt);
                 snapshot = ShadowHash.SafeChild(root, resources.Receipt.compilerSnapshotPath);
             }
             var captured = AssemblySnapshot.ReadAndVerify(snapshot, false);

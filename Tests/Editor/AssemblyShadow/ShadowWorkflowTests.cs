@@ -55,6 +55,18 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
             Assert.Throws<ShadowBuildException>(() => Invoke("RequireKeys", available, wanted, kind, assemblies));
         }
 
+        [Test]
+        public void RejectIndependentResourceCompilerReceipt()
+        {
+            var receipt = new ShadowResourceBaselineReceipt();
+            Invoke("RequireCompilerPath", receipt);
+            receipt.compilerSnapshotPath = "SecondSnapshot";
+            Assert.Throws<ShadowBuildException>(() => Invoke("RequireCompilerPath", receipt));
+            receipt.compilerSnapshotPath = "CompilerInputs";
+            receipt.compilerSnapshotIsPlayer = true;
+            Assert.Throws<ShadowBuildException>(() => Invoke("RequireCompilerPath", receipt));
+        }
+
         [TestCase("missing")]
         [TestCase("substituted")]
         [TestCase("extra")]
