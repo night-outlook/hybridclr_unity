@@ -127,6 +127,101 @@ namespace HybridCLR.Editor.AssemblyShadow
                 resolver.Add(module, input.image.assemblyIdentity);
             }
         }
+        // Deployment may only use a physical definition from its declared assembly,
+        // or the exact implementation selected by the captured runtime facade.
+        internal string[] PhysicalProviders(IEnumerable<GenericClass> types, IEnumerable<GenericMethod> methods,
+            byte[] runtimeFacade)
+        {
+            var modules = new Dictionary<string, ModuleDefMD>(StringComparer.Ordinal);
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            using (var facade = ModuleDefMD.Load(runtimeFacade))
+            try
+            {
+                ShadowHash.Require(facade.Assembly.FullName == NativeLayoutIdentityContext.NetstandardIdentity,
+                    "GenerationFacade", facade.Assembly.FullName);
+                foreach (var input in inputs.Values.Where(x => x.image.role == "StrippedAot"))
+                {
+                    var module = ModuleDefMD.Load(File.ReadAllBytes(ResolveAssembly(input.image.name, true)));
+                    modules.Add(module.Assembly.FullName, module);
+                }
+                foreach (var type in types)
+                    names.Add(PhysicalDefinition(type.Type, null, facade, modules));
+                foreach (var method in methods)
+                    names.Add(PhysicalDefinition(method.Method.DeclaringType, method.Method, facade, modules));
+                return names.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            }
+            finally { foreach (var module in modules.Values) module.Dispose(); }
+        }
+
+        static string Owner(ITypeDefOrRef type, ModuleDef facade)
+        {
+            string identity = type.DefinitionAssembly.FullName;
+            if (identity != NativeLayoutIdentityContext.NetstandardIdentity) return identity;
+            var forwards = facade.ExportedTypes.Where(x => x.FullName == type.FullName &&
+                x.IsForwarder && x.Implementation is AssemblyRef).ToArray();
+            ShadowHash.Require(forwards.Length == 1, "GenerationProviderForward", type.FullName);
+            return forwards[0].DefinitionAssembly.FullName;
+        }
+
+        internal static string PhysicalDefinition(TypeDef type, MethodDef method, ModuleDef facade,
+            IDictionary<string, ModuleDefMD> modules)
+        {
+            string identity = Owner(type, facade);
+            ShadowHash.Require(modules.TryGetValue(identity, out var module),
+                "GenerationProviderOwner", type.FullName + " from " + identity);
+            var matches = module.GetTypes().Where(t => t.FullName == type.FullName).ToArray();
+            ShadowHash.Require(matches.Length == 1 && matches[0].GenericParameters.Count == type.GenericParameters.Count &&
+                matches[0].IsValueType == type.IsValueType && matches[0].IsInterface == type.IsInterface,
+                "GenerationProviderType", type.FullName);
+            if (method != null)
+            {
+                string shape = PhysicalSignature(method.MethodSig, facade);
+                ShadowHash.Require(method.DeclaringType == type && matches[0].Methods.Count(candidate =>
+                    candidate.Name == method.Name && candidate.IsStatic == method.IsStatic &&
+                    candidate.GenericParameters.Count == method.GenericParameters.Count &&
+                    PhysicalSignature(candidate.MethodSig, facade) == shape) == 1,
+                    "GenerationProviderMethod", method.FullName);
+            }
+            return module.Name.String;
+        }
+
+        static string PhysicalSignature(MethodSig signature, ModuleDef facade)
+        {
+            var writer = new CanonicalSignatureWriter();
+            writer.Token(signature.CallingConvention.ToString());
+            writer.Token(signature.GenParamCount.ToString());
+            PhysicalType(signature.RetType, facade, writer);
+            foreach (var type in signature.Params) PhysicalType(type, facade, writer);
+            writer.Token("sentinel");
+            foreach (var type in signature.ParamsAfterSentinel ?? new List<TypeSig>()) PhysicalType(type, facade, writer);
+            return writer.ToString();
+        }
+
+        static void PhysicalType(TypeSig type, ModuleDef facade, CanonicalSignatureWriter writer)
+        {
+            ShadowHash.Require(type != null && !(type is FnPtrSig) && !(type is ModifierSig) && !(type is ArraySig),
+                "GenerationProviderSignature", "Unsupported generic provider signature.");
+            writer.Token(type.ElementType.ToString());
+            if (type is GenericSig parameter) writer.Token(parameter.Number.ToString());
+            else if (type is TypeDefOrRefSig direct)
+            {
+                writer.Token(direct.TypeDefOrRef.FullName);
+                writer.Token(Owner(direct.TypeDefOrRef, facade));
+            }
+            else if (type is GenericInstSig instance)
+            {
+                PhysicalType(instance.GenericType, facade, writer);
+                writer.Token(instance.GenericArguments.Count.ToString());
+                foreach (var argument in instance.GenericArguments) PhysicalType(argument, facade, writer);
+            }
+            else
+            {
+                ShadowHash.Require(type.Next != null && (type is SZArraySig || type is ByRefSig || type is PtrSig),
+                    "GenerationProviderSignature", type.FullName);
+                PhysicalType(type.Next, facade, writer);
+            }
+        }
+
         internal string[] ResolveStrippedImplementationAssemblyNames(IEnumerable<string> definitionTypeNames)
         {
             var modules = inputs.Values.Where(input => input.image.role == "StrippedAot")

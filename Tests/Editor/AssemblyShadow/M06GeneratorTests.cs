@@ -20,6 +20,65 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
     // exercise generator algorithms, not successful Player/snapshot acceptance.
     public sealed class M06GeneratorTests
     {
+        [Test]
+        public void PhysicalProviderMustOwnTheDefinitionEvenWithDuplicateTypeNames()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "M08Owners-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                WriteProviderModule(root, "First.dll", "First", "System", "SharedName");
+                WriteProviderModule(root, "Other.dll", "Other", "System", "SharedName");
+                using (var first = ModuleDefMD.Load(Path.Combine(root, "First.dll")))
+                using (var other = ModuleDefMD.Load(Path.Combine(root, "Other.dll")))
+                {
+                    var method = typeof(GenerationAssemblyResolver).GetMethod("PhysicalDefinition", BindingFlags.Static | BindingFlags.NonPublic);
+                    var declared = first.Find("System.SharedName", false);
+                    var modules = new Dictionary<string, ModuleDefMD> { { other.Assembly.FullName, other } };
+                    Assert.AreEqual("GenerationProviderOwner", Assert.Throws<ShadowBuildException>(() =>
+                        Invoke(method, null, declared, null, null, modules)).Code);
+                    modules.Add(first.Assembly.FullName, first);
+                    Assert.AreEqual("First.dll", Invoke(method, null, declared, null, null, modules));
+                }
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Test]
+        public void GenericPairRejectsWrongStagePayloadAndAlias()
+        {
+            var method = typeof(ShadowGenerationOutput).GetMethod("RequireGeneric", BindingFlags.Static | BindingFlags.NonPublic);
+            var value = new ShadowGenerationOutputReceipt {
+                stage = "AotGenericReference", outputPath = "GenericReferences.cs",
+                aotTypes = new[] { "T" }, emittedAssemblyNames = new[] { "Core.dll" }
+            };
+            Invoke(method, null, value);
+            value.stage = "MethodBridge";
+            Assert.Throws<ShadowBuildException>(() => Invoke(method, null, value));
+            value.stage = "AotGenericReference";
+            value.outputPath = "Other.cs";
+            Assert.Throws<ShadowBuildException>(() => Invoke(method, null, value));
+            value.outputPath = "GenericReferences.cs";
+            value.emittedAssemblyNames = new[] { "Core.dll", "core.dll" };
+            Assert.Throws<ShadowBuildException>(() => Invoke(method, null, value));
+        }
+
+        [Test]
+        public void PlanDigestIncludesForbiddenEmptyDirectories()
+        {
+            string root = Path.GetFullPath("Library/M08Plan-" + Guid.NewGuid().ToString("N"));
+            var method = typeof(ShadowDelivery).Assembly.GetType("HybridCLR.Editor.AssemblyShadow.ShadowWorkflowInputs", true)
+                .GetMethod("PlanTree", BindingFlags.Static | BindingFlags.NonPublic);
+            Directory.CreateDirectory(root);
+            try
+            {
+                var original = Invoke(method, null, root);
+                Directory.CreateDirectory(Path.Combine(root, "ReflectionBindings"));
+                Assert.AreNotEqual(original, Invoke(method, null, root));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         [Test] public void OptimizedInventoryIsRealImmutableAndDeterministic()
         {
             using (var fixture = new Fixture())

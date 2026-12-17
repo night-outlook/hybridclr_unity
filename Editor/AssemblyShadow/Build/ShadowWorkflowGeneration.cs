@@ -26,7 +26,8 @@ namespace HybridCLR.Editor.AssemblyShadow
                 .Select(AssemblyIdentityUtil.CanonicalName).Intersect(plan.SelectedNames.Select(AssemblyIdentityUtil.CanonicalName))
                 .OrderBy(x => x, StringComparer.Ordinal).ToArray();
             var aot = ShadowGenerationAotInputs.Capture(Path.Combine(root, "Aot"), plan, stripped, collisions);
-            AOTReferenceGeneratorCommand.GenerateAOTGenericReference(plan, aot, Path.Combine(root, "GenericReferences.cs"));
+            AOTReferenceGeneratorCommand.GenerateWithProviders(plan, aot, Path.Combine(root, "GenericReferences.cs"),
+                ShadowWorkflowFacade.ReadCurrent(EditorUserBuildSettings.activeBuildTarget).CopyBytes());
             var output = MethodBridgeGeneratorCommand.GenerateMethodBridgeAndReversePInvokeWrapper(plan, aot,
                 Path.Combine(SettingsUtil.TemplatePathInPackage, Bridge + ".tpl"), Path.Combine(root, Bridge), development);
             ShadowHash.Require(output.PlanHash == plan.PlanHash && plan.Receipt.snapshotHash == receipt.snapshotHash,

@@ -15,6 +15,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         public int schemaVersion = 1;
         public string profile, sha256, unityVersion, target, architecture, buildGuid, nativeSha256, snapshotHash;
         [NonSerialized] private byte[] bytes;
+        internal byte[] CopyBytes() => (byte[])bytes.Clone();
 
         internal static ShadowWorkflowFacade ReadCurrent(BuildTarget target)
         {

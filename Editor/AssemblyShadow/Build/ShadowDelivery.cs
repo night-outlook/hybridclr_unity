@@ -40,7 +40,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             public CatalogEntry[] catalog;
             public MetadataCapacityProfile2PreliminaryReport capacity;
             public string[] consistentAotMetadata;
-            public ulong supplementalBytes;
+            public ulong ordinaryBytes, closureBytes, supplementalBytes, combinedBytes, combinedLimit;
             public CoverageReport coverage;
             public string catalogSha256, resourceAbiHash, resourceIndexHash;
         }
@@ -296,6 +296,9 @@ namespace HybridCLR.Editor.AssemblyShadow
             return new Manifest { patchId = id, baselineBuildId = baseline.baselineBuildId,
                 baselineSha256 = summary.baselineSha256, nativeSha256 = player.nativeLibrarySha256,
                 snapshotHash = captured.snapshotHash, identity = identity, changedRoots = patch.changedRoots,
+                ordinaryBytes = reservation.aggregateDllBytes, closureBytes = capacity.aggregateDllBytes,
+                combinedBytes = reservation.aggregateDllBytes + capacity.aggregateDllBytes + supplemental,
+                combinedLimit = MetadataCapacityProfile2.AggregateDllEnvelopeBytes,
                 consistentAotMetadata = providers, supplementalBytes = supplemental, capacity = capacity,
                 coverage = new CoverageReport {
                     installed = installed.OutputHash, required = demand.OutputHash,

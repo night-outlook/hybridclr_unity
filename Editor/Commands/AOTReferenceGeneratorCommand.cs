@@ -18,13 +18,21 @@ namespace HybridCLR.Editor.Commands
         public static ShadowGenerationOutput GenerateAOTGenericReference(VerifiedGenerationPlan plan, VerifiedGenerationAotInputs aot,
             string outputFile, int maxIterations = 20)
         {
+            return GenerateWithProviders(plan, aot, outputFile, null, maxIterations);
+        }
+
+        internal static ShadowGenerationOutput GenerateWithProviders(VerifiedGenerationPlan plan,
+            VerifiedGenerationAotInputs aot, string outputFile, byte[] runtimeFacade, int maxIterations = 20)
+        {
             plan.VerifyUnchanged(); aot.VerifyUnchanged(plan); ShadowGenerationOutput.NewOutput(outputFile);
             ShadowHash.Require(maxIterations > 0 && maxIterations <= 20, "GenerationIterations", maxIterations.ToString());
             using (var resolver = aot.CreateResolver(plan))
             {
                 var roots = plan.SelectedNames.ToList(); var collector = new AssemblyReferenceDeepCollector(resolver, roots); resolver.Bind(collector);
                 var analyzer = new Analyzer(new Analyzer.Options { Collector = collector, MaxIterationCount = maxIterations }); analyzer.Run();
-                string[] emittedAssemblyNames = resolver.ResolveStrippedImplementationAssemblyNames(
+                string[] emittedAssemblyNames = runtimeFacade != null
+                    ? resolver.PhysicalProviders(analyzer.AotGenericTypes, analyzer.AotGenericMethods, runtimeFacade)
+                    : resolver.ResolveStrippedImplementationAssemblyNames(
                     analyzer.AotGenericTypes.Select(type => type.Type.FullName)
                         .Concat(analyzer.AotGenericMethods.Select(method => method.Method.DeclaringType.FullName)));
                 new GenericReferenceWriter().Write(analyzer.AotGenericTypes.ToList(), analyzer.AotGenericMethods.ToList(), outputFile, emittedAssemblyNames);

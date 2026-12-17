@@ -17,7 +17,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
 
-        static IEnumerable<string> Files(string directory)
+        static IEnumerable<string> Files(string directory, bool directories)
         {
             ShadowWorkflow.RejectLinks(directory);
             foreach (var path in Directory.GetFileSystemEntries(directory))
@@ -25,19 +25,26 @@ namespace HybridCLR.Editor.AssemblyShadow
                 var flags = File.GetAttributes(path);
                 ShadowHash.Require((flags & FileAttributes.ReparsePoint) == 0, "WorkflowLink", path);
                 if ((flags & FileAttributes.Directory) == 0) yield return path;
-                else foreach (var child in Files(path)) yield return child;
+                else
+                {
+                    if (directories) yield return path;
+                    foreach (var child in Files(path, directories)) yield return child;
+                }
             }
         }
 
-        internal static string Tree(string directory)
+        internal static string Tree(string directory) => Inventory(directory, false);
+        internal static string PlanTree(string directory) => Inventory(directory, true);
+
+        static string Inventory(string directory, bool directories)
         {
             var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var entries = Files(root).Select(file => {
+            var entries = Files(root, directories).Select(file => {
                 string name = file.Substring(root.Length).Replace(Path.DirectorySeparatorChar, '/');
                 ShadowHash.Require(name.IndexOfAny(new[] { '\r', '\n', '\\', ':' }) < 0 && names.Add(name.Normalize()),
                     "WorkflowAmbiguousPath", name);
-                return ShadowHash.File(file) + " " + name;
+                return (directories && Directory.Exists(file) ? "directory" : ShadowHash.File(file)) + " " + name;
             });
             return ShadowHash.Text(string.Join("\n", entries.OrderBy(x => x, StringComparer.Ordinal)));
         }

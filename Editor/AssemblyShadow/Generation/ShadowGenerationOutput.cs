@@ -48,8 +48,25 @@ namespace HybridCLR.Editor.AssemblyShadow
         internal ShadowGenerationOutput PairedGeneric()
         {
             ShadowHash.Require(receipt.stage == "MethodBridge" && aot != null, "GenerationPair", ReceiptPath);
-            return ReadAndVerify(Path.Combine(Path.GetDirectoryName(ReceiptPath),
+            var paired = ReadAndVerify(Path.Combine(Path.GetDirectoryName(ReceiptPath),
                 "GenericReferences.cs.generation.json"), plan, aot);
+            RequireGeneric(paired.receipt);
+            return paired;
+        }
+
+        internal static void RequireGeneric(ShadowGenerationOutputReceipt value)
+        {
+            var names = value.emittedAssemblyNames;
+            ShadowHash.Require(value.stage == "AotGenericReference" && value.outputPath == "GenericReferences.cs" &&
+                value.aotTypes != null && value.aotMethods != null && names != null &&
+                (names.Length > 0) == (value.aotTypes.Length + value.aotMethods.Length > 0) &&
+                names.All(n => !string.IsNullOrEmpty(n) && n.EndsWith(".dll", StringComparison.Ordinal) &&
+                    Path.GetFileName(n) == n && n.IndexOfAny(new[] { ':', '/', '\\' }) < 0) &&
+                names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == names.Length &&
+                names.SequenceEqual(names.OrderBy(n => n, StringComparer.Ordinal)) &&
+                value.managedToNative.Length + value.nativeToManaged.Length + value.adjustThunks.Length +
+                    value.reversePInvoke.Length + value.calli.Length + value.structMappings.Length == 0,
+                "GenerationPair", "Expected a canonical generic reference artifact.");
         }
         internal sealed class BridgeTables
         {

@@ -49,7 +49,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             // Every independent open performs the full semantic validation below.
             // Nested resolver checks operate on that instance and rehash all of
             // its files. No cache is shared between reads, plans or processes.
-            if (ShadowWorkflowInputs.Tree(Root) == verifiedTree) return;
+            if (ShadowWorkflowInputs.PlanTree(Root) == verifiedTree) return;
             ShadowGenerationPlan.ReadAndVerify(Root, (BuildTarget)Enum.Parse(typeof(BuildTarget), Target), Architecture, PlanHash);
             throw new ShadowBuildException("GenerationTreeChanged", Root);
         }
@@ -134,7 +134,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                 "GenerationSchema", "A generation plan is not a baseline or deployment manifest.");
             ShadowHash.Require(receipt.target == expectedTarget.ToString() && receipt.architecture == expectedArchitecture, "GenerationTarget", root);
             ShadowHash.Require(receipt.planHash == ComputeHash(receipt) && (expectedHash == null || expectedHash == receipt.planHash), "GenerationPlanHash", root);
-            string original = ShadowWorkflowInputs.Tree(root);
+            string original = ShadowWorkflowInputs.PlanTree(root);
             ShadowHash.Require(ShadowHash.File(Path.Combine(root, ReceiptName)) == receiptHash, "GenerationTreeChanged", root);
             var snapshot = AssemblySnapshot.ReadAndVerify(Path.Combine(root, "Snapshot"), false);
             ShadowHash.Require(snapshot.kind == "CompilePlayerScripts" && snapshot.snapshotHash == receipt.snapshotHash && snapshot.target == receipt.target && snapshot.architecture == receipt.architecture &&
@@ -185,7 +185,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                     ShadowHash.Require(GenerationIO.Equal(image, expectedImage), "GenerationSelection", image.name);
                 }
             }
-            ShadowHash.Require(original == ShadowWorkflowInputs.Tree(root), "GenerationTreeChanged", root);
+            ShadowHash.Require(original == ShadowWorkflowInputs.PlanTree(root), "GenerationTreeChanged", root);
             return new VerifiedGenerationPlan(root, receipt, original);
         }
 
