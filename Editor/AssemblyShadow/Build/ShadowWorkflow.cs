@@ -74,7 +74,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowWorkflowCompatibility.RequireSources(baseline.sourcePins, pins);
             var player = AssemblySnapshot.ReadAndVerify(ShadowHash.SafeChild(baselineRoot, baseline.playerInputSnapshot), true);
             var installed = ShadowWorkflowGeneration.Read(Path.Combine(baselineRoot, "Inventory"), target, architecture);
-            ShadowWorkflowGeneration.Generic(Path.Combine(baselineRoot, "Inventory"), target, architecture);
+            installed.PairedGeneric();
             ShadowWorkflowGeneration.RequireLinked(installed, player, Path.Combine(baselineRoot, "Native/GameAssembly.dylib"));
             ShadowWorkflowFacade.Verify(Path.Combine(baselineRoot, baseline.playerInputSnapshot), player);
             var expected = ShadowWorkflowIdentity.FromVerified(baseline, baseline.sourcePins, player, installed,
@@ -125,11 +125,11 @@ namespace HybridCLR.Editor.AssemblyShadow
             var demand = ShadowWorkflowGeneration.Generate(demandRoot, snapshot, policy,
                 patch.changedRoots, Path.Combine(baselineRoot, baseline.playerInputSnapshot,
                     ShadowLinkedPlayerEvidence.DirectoryName, "Assemblies"), development);
-            var plan = ShadowGenerationPlan.ReadAndVerify(Path.Combine(demandRoot, "Plan"), target, architecture);
+            var plan = demand.VerifiedPlan;
             ShadowHash.Require(plan.LoadOrder.Select(AssemblyIdentityUtil.CanonicalName).SequenceEqual(
                 patch.loadOrder.Select(AssemblyIdentityUtil.CanonicalName)), "WorkflowDemandOrder", patchId);
             ShadowGenerationOutput.RequireCoverage(installed, demand);
-            var generic = ShadowWorkflowGeneration.Generic(demandRoot, target, architecture);
+            var generic = demand.PairedGeneric();
             string resourceTree = dllOnly ? ShadowHash.Text("DLL-only") :
                 ShadowWorkflowInputs.Tree(Path.Combine(staging, "ResourceTarget"));
             var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, baselineHash,

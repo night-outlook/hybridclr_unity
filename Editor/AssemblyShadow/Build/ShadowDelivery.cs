@@ -38,7 +38,19 @@ namespace HybridCLR.Editor.AssemblyShadow
             public ShadowWorkflowIdentity identity;
             public FileEntry[] files;
             public CatalogEntry[] catalog;
+            public MetadataCapacityProfile2PreliminaryReport capacity;
+            public string[] consistentAotMetadata;
+            public ulong supplementalBytes;
+            public CoverageReport coverage;
             public string catalogSha256, resourceAbiHash, resourceIndexHash;
+        }
+
+        [Serializable]
+        sealed class CoverageReport
+        {
+            public string installed, required, layout;
+            public bool structuralAbi, runtimeKeys, preliminaryBudget, catalogVerified;
+            public int managedToNative, nativeToManaged, adjustThunks, reverseSlots, structs;
         }
 
         [Serializable]
@@ -234,14 +246,14 @@ namespace HybridCLR.Editor.AssemblyShadow
             string request = Path.Combine(work, "Demand");
             var demand = ShadowWorkflowGeneration.Generate(request, snapshot, policy, patch.changedRoots,
                 Path.Combine(linked, ShadowLinkedPlayerEvidence.DirectoryName, "Assemblies"), summary.development);
-            var generic = ShadowWorkflowGeneration.Generic(request, target, arch);
-            var plan = ShadowGenerationPlan.ReadAndVerify(Path.Combine(request, "Plan"), target, arch);
+            var generic = demand.PairedGeneric();
+            var plan = demand.VerifiedPlan;
             ShadowHash.Require(plan.LoadOrder.Select(AssemblyIdentityUtil.CanonicalName).SequenceEqual(
                 patch.loadOrder.Select(AssemblyIdentityUtil.CanonicalName)) && plan.Receipt.snapshotHash == captured.snapshotHash,
                 "DeliveryOrder", id);
             var claimed = Path.Combine(analysis, "Demand");
             var oldDemand = ShadowWorkflowGeneration.Read(claimed, target, arch);
-            var oldGeneric = ShadowWorkflowGeneration.Generic(claimed, target, arch);
+            var oldGeneric = oldDemand.PairedGeneric();
             ShadowHash.Require(summary.demandOutputHash == oldDemand.OutputHash && summary.genericDemandHash == oldGeneric.OutputHash &&
                 demand.OutputSha256 == oldDemand.OutputSha256 && generic.OutputSha256 == oldGeneric.OutputSha256,
                 "DeliveryDemand", id);
@@ -256,16 +268,11 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowHash.Require(needs.calli.Length == 0 && needs.nativeCallSignatures.Length == 0,
                 "DeliveryUnsupported", "Native pointer dispatch is outside the supported development profile.");
             var types = generic.Receipt;
-            var available = ShadowWorkflowGeneration.Generic(inventory, target, arch).Receipt;
+            var available = installed.PairedGeneric().Receipt;
             ShadowHash.Require(!types.aotTypes.Except(available.aotTypes).Any() &&
                 !types.aotMethods.Except(available.aotMethods).Any() &&
                 !types.emittedAssemblyNames.Except(available.emittedAssemblyNames).Any(),
                 "DeliveryGenericDemand", "Additional AOT generic support requires a new Player.");
-            // A generated list is not proof of native instantiations. Until a supplemental
-            // metadata receipt exists, reject demands requiring that route.
-            ShadowHash.Require(types.emittedAssemblyNames.Length == 0, "DeliverySupplementalMetadata",
-                "Missing verified supplemental metadata for " + string.Join(", ", types.emittedAssemblyNames));
-
             var identity = ShadowWorkflowIdentity.FromVerified(baseline, pins, player, installed, summary.baselineSha256,
                 captured.snapshotHash, ShadowHash.Text(summary.patchSha256 + summary.compilerModeSha256 + inputs +
                     summary.demandOutputHash + summary.genericDemandHash + summary.resourceTreeSha256));
@@ -281,17 +288,69 @@ namespace HybridCLR.Editor.AssemblyShadow
                 ShadowHash.Require(entry.dll == "DLLs/" + file, "DeliveryFile", name);
                 Add(files, Path.Combine(output, entry.dll), payload, entry.dll, entry.sha256);
             }
+            var providers = types.emittedAssemblyNames.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            ulong supplemental = AddMetadata(providers, types, player.linkedPlayerReceipt, linked, files, payload);
+            CheckEnvelope(reservation.aggregateDllBytes, capacity.aggregateDllBytes, supplemental);
             var receipt = Resources(analysis, baselineRoot, target, arch, baseline, patch, files, payload,
                 out var catalog, out var effective);
             return new Manifest { patchId = id, baselineBuildId = baseline.baselineBuildId,
                 baselineSha256 = summary.baselineSha256, nativeSha256 = player.nativeLibrarySha256,
                 snapshotHash = captured.snapshotHash, identity = identity, changedRoots = patch.changedRoots,
+                consistentAotMetadata = providers, supplementalBytes = supplemental, capacity = capacity,
+                coverage = new CoverageReport {
+                    installed = installed.OutputHash, required = demand.OutputHash,
+                    layout = ShadowHash.File(Path.Combine(output, NativeLayoutAdmissionSnapshot.ReportName)),
+                    structuralAbi = true, runtimeKeys = true, preliminaryBudget = capacity.admissionAccepted,
+                    catalogVerified = true, managedToNative = needs.managedToNative.Length,
+                    nativeToManaged = needs.nativeToManaged.Length, adjustThunks = needs.adjustThunks.Length,
+                    reverseSlots = needs.reversePInvoke.Sum(x => x.capacity), structs = needs.structMappings.Length
+                },
                 catalog = catalog, catalogSha256 = effective.unityCatalogSha256,
                 resourceAbiHash = effective.resourceAbiHash, resourceIndexHash = effective.resourceIndexHash,
                 loadOrder = patch.loadOrder, affectedBundles = patch.resourceBundlesRequired, files = files.ToArray(),
                 layoutSha256 = ShadowHash.File(Path.Combine(output, NativeLayoutAdmissionSnapshot.ReportName)),
                 capacitySha256 = ShadowHash.Text(JsonUtility.ToJson(capacity)), demandHash = summary.demandOutputHash,
                 genericHash = summary.genericDemandHash, resourceReceiptSha256 = receipt };
+        }
+
+        internal static void CheckEnvelope(ulong ordinary, ulong closure, ulong supplemental)
+        {
+            ulong limit = MetadataCapacityProfile2.AggregateDllEnvelopeBytes;
+            ShadowHash.Require(ordinary <= limit && closure <= limit - ordinary &&
+                supplemental <= limit - ordinary - closure, "DeliveryByteEnvelope", "Combined DLL input budget exceeded.");
+        }
+
+        // Only exact post-link images can use Consistent mode. No source DLL or
+        // supersets. Actual registration and final page allocation remain runtime work.
+        static ulong AddMetadata(string[] names, ShadowGenerationOutputReceipt demand, LinkedPlayerReceipt player,
+            string linked, List<FileEntry> files, string payload)
+        {
+            ulong bytes = 0;
+            ShadowHash.Require(names.Length != 0 || (demand.aotTypes.Length == 0 && demand.aotMethods.Length == 0),
+                "DeliverySupplementalMetadata", "Generic demand lacks a stripped provider.");
+            foreach (string name in names)
+            {
+                var identity = MetadataProvider(name, demand.resolverCatalog, player.assemblies);
+                string source = ShadowHash.SafeChild(Path.Combine(linked, ShadowLinkedPlayerEvidence.DirectoryName), identity.path);
+                ulong size = (ulong)new FileInfo(source).Length;
+                ShadowHash.Require(size > 0 && size <= MetadataCapacityProfile2.MaxDllBytes, "DeliveryMetadataSize", name);
+                bytes = checked(bytes + size);
+                Add(files, source, payload, "Metadata/" + name + ".bytes", identity.sha256);
+            }
+            return bytes;
+        }
+
+        internal static LinkedPlayerFile MetadataProvider(string name, GenerationImage[] catalog, LinkedPlayerFile[] linked)
+        {
+            ShadowHash.Require(name.EndsWith(".dll", StringComparison.Ordinal) && Path.GetFileName(name) == name &&
+                !name.Contains(":") && !name.Contains("/") && !name.Contains("\\"), "DeliveryMetadataName", name);
+            var images = catalog.Where(x => x.role == "StrippedAot" && x.name + ".dll" == name).ToArray();
+            var players = linked.Where(x => x.name == AssemblyIdentityUtil.CanonicalName(Path.GetFileNameWithoutExtension(name))).ToArray();
+            ShadowHash.Require(images.Length == 1 && players.Length == 1 &&
+                players[0].path == "Assemblies/" + players[0].name + ".dll" && players[0].sha256 == images[0].sha256 &&
+                string.Equals(players[0].mvid, images[0].mvid, StringComparison.OrdinalIgnoreCase),
+                "DeliverySupplementalMetadata", "Missing or mismatched post-link provider " + name);
+            return players[0];
         }
 
         static CatalogEntry[] Catalog(VerifiedShadowResourceBaseline input, HashSet<string> affected)

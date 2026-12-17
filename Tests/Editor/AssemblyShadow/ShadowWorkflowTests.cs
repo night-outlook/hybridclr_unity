@@ -56,6 +56,29 @@ namespace HybridCLR.Editor.AssemblyShadow.Tests
         }
 
         [Test]
+        public void MetadataMustMatchStrippedPlayerImage()
+        {
+            var catalog = new[] { new GenerationImage { name = "System.Core", role = "StrippedAot", sha256 = H('1'), mvid = "a" } };
+            var linked = new[] { new LinkedPlayerFile { name = "system.core", path = "Assemblies/system.core.dll", sha256 = H('1'), mvid = "a" } };
+            Assert.AreSame(linked[0], Invoke("MetadataProvider", "System.Core.dll", catalog, linked));
+            Assert.Throws<ShadowBuildException>(() => Invoke("MetadataProvider", "System.Core.dll", catalog, new LinkedPlayerFile[0]));
+            linked[0].sha256 = H('2');
+            Assert.Throws<ShadowBuildException>(() => Invoke("MetadataProvider", "System.Core.dll", catalog, linked));
+            linked[0].sha256 = H('1');
+            catalog[0].role = "Compiler";
+            Assert.Throws<ShadowBuildException>(() => Invoke("MetadataProvider", "System.Core.dll", catalog, linked));
+        }
+
+        [Test]
+        public void SupplementalEnvelopeIncludesOrdinaryAndClosure()
+        {
+            var max = MetadataCapacityProfile2.AggregateDllEnvelopeBytes;
+            Invoke("CheckEnvelope", 1UL, 2UL, max - 3);
+            Assert.Throws<ShadowBuildException>(() => Invoke("CheckEnvelope", 1UL, 2UL, max - 2));
+            Assert.Throws<ShadowBuildException>(() => Invoke("CheckEnvelope", ulong.MaxValue, 1UL, 1UL));
+        }
+
+        [Test]
         public void RejectIndependentResourceCompilerReceipt()
         {
             var receipt = new ShadowResourceBaselineReceipt();

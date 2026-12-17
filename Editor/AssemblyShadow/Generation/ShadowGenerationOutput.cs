@@ -44,6 +44,13 @@ namespace HybridCLR.Editor.AssemblyShadow
         // Keep the full defensive-copy API. Link and admission checks only need
         // independent table rows, not a JSON round trip through the collector catalog.
         internal string PlanHash => receipt.planHash;
+        internal VerifiedGenerationPlan VerifiedPlan => plan;
+        internal ShadowGenerationOutput PairedGeneric()
+        {
+            ShadowHash.Require(receipt.stage == "MethodBridge" && aot != null, "GenerationPair", ReceiptPath);
+            return ReadAndVerify(Path.Combine(Path.GetDirectoryName(ReceiptPath),
+                "GenericReferences.cs.generation.json"), plan, aot);
+        }
         internal sealed class BridgeTables
         {
             internal readonly GenerationAbiEntry[] managedToNative, nativeToManaged, adjustThunks,
