@@ -98,6 +98,10 @@ namespace HybridCLR.Editor.AssemblyShadow
             var result = new Dictionary<string, TypeDef>(StringComparer.Ordinal);
             foreach (var type in module.GetTypes())
             {
+                // AOT descriptors lose MethodDef calling conventions. Check
+                // both original images even when the warmup list is empty.
+                foreach (var method in type.Methods)
+                    LogicalMethodIdentity.RequireManagedDefault(method);
                 // Validate declaration depth before TypeKey traverses the chain.
                 EvolutionSignature.DeclarationKey(type);
                 string key = AssemblyIdentityUtil.TypeKey(type);
@@ -120,7 +124,10 @@ namespace HybridCLR.Editor.AssemblyShadow
             if (EvolutionSignature.Constraints(baseline.GenericParameters, beforeIdentity) != EvolutionSignature.Constraints(target.GenericParameters, afterIdentity)) rejected.Add("GenericConstraintsChanged");
             if ((baseline.Attributes & TypeAttributes.LayoutMask) != (target.Attributes & TypeAttributes.LayoutMask)) rejected.Add("LayoutKindChanged");
             if (baseline.PackingSize != target.PackingSize) proof.Add("EffectiveNativePackingRequired");
-            if (baseline.ClassSize != target.ClassSize) proof.Add("NativeInstanceSizeRequired");
+            if ((baseline.GenericParameters.Count != 0 || target.GenericParameters.Count != 0) &&
+                ((baseline.HasClassLayout && baseline.ClassSize != 0) || (target.HasClassLayout && target.ClassSize != 0)))
+                rejected.Add("OpenGenericExplicitSize");
+            else if (baseline.ClassSize != target.ClassSize) proof.Add("NativeInstanceSizeRequired");
 
             var oldFields = baseline.Fields.Where(f => !f.IsStatic).ToArray();
             var newFields = target.Fields.Where(f => !f.IsStatic).ToArray();

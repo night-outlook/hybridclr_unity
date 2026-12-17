@@ -8,6 +8,16 @@ namespace HybridCLR.Editor.AssemblyShadow
     {
         public const int SchemaVersion = 1;
 
+        internal static void RequireManagedDefault(MethodDef method)
+        {
+            var sig = method.MethodSig;
+            // ECMA-335 II.23.2.1 permits GENERIC and HASTHIS for this V1 subset.
+            int expected = (method.IsStatic ? 0 : 0x20) | (method.GenericParameters.Count == 0 ? 0 : 0x10);
+            ShadowHash.Require(sig != null && (int)sig.CallingConvention == expected &&
+                sig.GenParamCount == method.GenericParameters.Count,
+                "UnsupportedMethodConvention", "Unproven managed-default MethodDef: " + method.Name);
+        }
+
         public static string Key(MethodDef method)
         {
             ShadowHash.Require(method != null && method.DeclaringType != null && method.MethodSig != null,
