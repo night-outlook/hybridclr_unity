@@ -63,6 +63,12 @@ namespace HybridCLR.Editor.AssemblyShadow
 
         public static VerifiedGenerationPlan Create(string outputRoot, string compileSnapshotRoot,
             ShadowPolicyConfiguration policy, IEnumerable<string> explicitRoots, IEnumerable<string> ordinaryHotUpdatePaths)
+            => CreateCore(outputRoot, compileSnapshotRoot, policy, explicitRoots, ordinaryHotUpdatePaths, false);
+
+        internal const string FixedKind = "FixedOrdinaryCompileOnlyGeneration";
+        internal static VerifiedGenerationPlan CreateCore(string outputRoot, string compileSnapshotRoot,
+            ShadowPolicyConfiguration policy, IEnumerable<string> explicitRoots, IEnumerable<string> ordinaryHotUpdatePaths,
+            bool fixedOnly)
         {
             ShadowHash.Require(policy != null, "GenerationPolicy", "Explicit compile-time roles and graph declarations are required.");
             AssemblySnapshotReceipt source = AssemblySnapshot.ReadAndVerify(compileSnapshotRoot, false);
@@ -77,6 +83,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             File.WriteAllBytes(Path.Combine(outputRoot, "policy.json"), policyBytes);
             var receipt = new ShadowGenerationPlanReceipt
             {
+                kind = fixedOnly ? FixedKind : "CompileOnlyGeneration",
                 target = source.target, architecture = source.architecture, unityVersion = source.unityVersion,
                 snapshotHash = source.snapshotHash, sourcePins = GenerationIO.Clone(source.sourcePins),
                 snapshotReceiptSha256 = ShadowHash.File(Path.Combine(compileSnapshotRoot, AssemblySnapshot.ReceiptName)),
@@ -102,7 +109,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                         ShadowHash.Require(set.Assemblies.TryGetValue(key, out descriptor) && descriptor.classification == AssemblyClassification.NormalHotUpdate &&
                             !descriptor.isBootstrap && !descriptor.isShadowCapable, "GenerationOrdinaryRole", name);
                         ShadowHash.Require(!ordinary.Any(image => AssemblyIdentityUtil.CanonicalName(image.name) == key), "GenerationCollision", name);
-                        RequireProvider(module, set.GetModule(name), compileSnapshotRoot, source, ShadowHash.File(sourcePath));
+                        RequireProvider(module, set.GetModule(name), compileSnapshotRoot, source, ShadowHash.File(sourcePath), fixedOnly);
                         string relative = "Ordinary/" + name + ".dll";
                         Directory.CreateDirectory(Path.Combine(outputRoot, "Ordinary"));
                         File.WriteAllBytes(ShadowHash.SafeChild(outputRoot, relative), File.ReadAllBytes(sourcePath));
@@ -128,7 +135,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         public static VerifiedGenerationPlan ReadAndVerify(string root, BuildTarget expectedTarget, string expectedArchitecture, string expectedHash = null)
         {
             var receipt = GenerationIO.Read<ShadowGenerationPlanReceipt>(Path.Combine(root, ReceiptName), out var receiptHash);
-            ShadowHash.Require(receipt != null && receipt.schemaVersion == 1 && receipt.kind == "CompileOnlyGeneration" && receipt.purpose == "NotDeployable",
+            ShadowHash.Require(receipt != null && receipt.schemaVersion == 1 && (receipt.kind == "CompileOnlyGeneration" || receipt.kind == FixedKind) && receipt.purpose == "NotDeployable",
                 "GenerationSchema", "A generation plan is not a baseline or deployment manifest.");
             ShadowHash.Require(receipt.target == expectedTarget.ToString() && receipt.architecture == expectedArchitecture, "GenerationTarget", root);
             ShadowHash.Require(receipt.planHash == ComputeHash(receipt) && (expectedHash == null || expectedHash == receipt.planHash), "GenerationPlanHash", root);
@@ -167,7 +174,7 @@ namespace HybridCLR.Editor.AssemblyShadow
                             descriptor.classification == AssemblyClassification.NormalHotUpdate && !descriptor.isShadowCapable && !descriptor.isBootstrap,
                             "GenerationOrdinaryRole", image.name);
                         using (var module = ModuleDefMD.Load(ShadowHash.SafeChild(root, image.path)))
-                            RequireProvider(module, set.GetModule(key), Path.Combine(root, "Snapshot"), snapshot, image.sha256);
+                            RequireProvider(module, set.GetModule(key), Path.Combine(root, "Snapshot"), snapshot, image.sha256, receipt.kind == FixedKind);
                     }
                     else
                     {
@@ -187,13 +194,17 @@ namespace HybridCLR.Editor.AssemblyShadow
         }
 
         static void RequireProvider(ModuleDefMD image, ModuleDef provider, string root,
-            AssemblySnapshotReceipt snapshot, string hash)
+            AssemblySnapshotReceipt snapshot, string hash, bool fixedOnly)
         {
             var identity = provider.Assembly.FullName;
             ShadowHash.Require(image.Assembly.FullName == identity, "GenerationOrdinaryMismatch", identity);
             string actual = AssemblySemanticHasher.Compute(image).semanticHash;
             string compiled = AssemblySemanticHasher.Compute(provider).semanticHash;
-            if (actual == compiled) return;
+            if (!fixedOnly)
+            {
+                ShadowHash.Require(actual == compiled, "GenerationOrdinaryMismatch", identity);
+                return;
+            }
             // A guarded fixed image may be a different declared compiler variant.
             var config = ShadowReflectionBindingEvidence.ReadAndVerify(root, snapshot, false);
             ShadowHash.Require(config != null && config.schemaVersion >= 4 && config.sites.Any(site =>

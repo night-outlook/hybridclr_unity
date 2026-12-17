@@ -261,6 +261,12 @@ namespace HybridCLR.Editor.AssemblyShadow
             RequireOrdinary(ordinary, plan);
             var claimed = Path.Combine(analysis, "Demand");
             var oldDemand = ShadowWorkflowGeneration.Read(claimed, target, arch);
+            RequireOrdinary(ordinary, oldDemand.VerifiedPlan);
+            var prior = oldDemand.VerifiedPlan.Receipt;
+            ShadowHash.Require(prior.snapshotHash == captured.snapshotHash &&
+                prior.snapshotReceiptSha256 == plan.Receipt.snapshotReceiptSha256 &&
+                prior.policySha256 == plan.Receipt.policySha256 && prior.explicitRoots.SequenceEqual(plan.Receipt.explicitRoots) &&
+                prior.loadOrder.SequenceEqual(plan.Receipt.loadOrder), "DeliveryPlanEvidence", id);
             var oldGeneric = oldDemand.PairedGeneric();
             ShadowHash.Require(summary.demandOutputHash == oldDemand.OutputHash && summary.genericDemandHash == oldGeneric.OutputHash &&
                 demand.OutputSha256 == oldDemand.OutputSha256 && generic.OutputSha256 == oldGeneric.OutputSha256,
@@ -342,7 +348,7 @@ namespace HybridCLR.Editor.AssemblyShadow
         internal static void RequireOrdinary(MetadataCapacityProfile2Input[] expected, VerifiedGenerationPlan plan)
         {
             var selected = plan.Receipt.images.Where(x => x.role == "Ordinary").ToArray();
-            ShadowHash.Require(selected.Length == expected.Length && expected.All(row =>
+            ShadowHash.Require(plan.Receipt.kind == ShadowGenerationPlan.FixedKind && selected.Length == expected.Length && expected.All(row =>
                 selected.Count(x => x.name == row.name && x.sha256 == row.sha256 &&
                     (ulong)new FileInfo(ShadowHash.SafeChild(plan.Root, x.path)).Length == row.dllSize) == 1),
                 "DeliveryFixedOrdinary", "Fixed runtime images differ from the generation plan.");

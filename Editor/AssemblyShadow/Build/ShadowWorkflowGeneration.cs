@@ -19,7 +19,7 @@ namespace HybridCLR.Editor.AssemblyShadow
             ShadowCompilerModeEvidence.ReadAndVerify(snapshot, development);
             var ordinary = FixedOrdinary(snapshot, receipt, false, SettingsUtil.HotUpdateAssemblyNamesExcludePreserved.ToArray())
                 .Select(x => ShadowHash.SafeChild(snapshot, ShadowReflectionBindingEvidence.FixedImageSnapshotPath(x.sha256))).ToArray();
-            var plan = ShadowGenerationPlan.Create(Path.Combine(root, "Plan"), snapshot, policy, roots, ordinary);
+            var plan = ShadowGenerationPlan.CreateCore(Path.Combine(root, "Plan"), snapshot, policy, roots, ordinary, true);
             var collisions = Directory.GetFiles(stripped, "*.dll").Select(Path.GetFileNameWithoutExtension)
                 .Select(AssemblyIdentityUtil.CanonicalName).Intersect(plan.SelectedNames.Select(AssemblyIdentityUtil.CanonicalName))
                 .OrderBy(x => x, StringComparer.Ordinal).ToArray();

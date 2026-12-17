@@ -51,8 +51,8 @@ namespace HybridCLR.Editor.AssemblyShadow
             Draw("allowedInternalEditorAssemblies", "Allowed internal editor assemblies");
             Draw("enforceResourceAbi", "Enforce resource ABI");
             Draw("rejectUnknownReflectionDependencies", "Reject unknown reflection dependencies");
-            Draw("includePdbInDevelopmentPatch", "Include available PDBs in analysis and legacy output only");
-            EditorGUILayout.HelpBox("Unsigned development delivery excludes symbols. Missing analysis PDBs are optional.", MessageType.Info);
+            Draw("includePdbInDevelopmentPatch", "Copy available closure PDBs beside analysis and legacy DLLs");
+            EditorGUILayout.HelpBox("Compiler snapshots retain captured symbols regardless of this option. Unsigned development delivery excludes symbols.", MessageType.Info);
             if (EditorGUI.EndChangeCheck())
             {
                 serializedObject.ApplyModifiedProperties();
